@@ -76,6 +76,17 @@ const srv=http.createServer((q,r)=>{const p=path.join(root,decodeURIComponent(q.
   assert.equal(await pg.locator(".fr-x").count(), 0);
   await shot(pg, "5-phone");
   console.log("PASS tabs + phone");
+  // multi-line captions render stacked
+  const pg3 = await b.newPage({viewport:{width:1280,height:800}});
+  await pg3.goto("http://localhost:8778/test/harness.html?view=photos"); await pg3.waitForTimeout(800);
+  await pg3.evaluate(()=>window.card.setConfig({...window.card._config, photos:[], photos_manifest:"/test/fixtures/twoline.json"})); await pg3.waitForTimeout(500);
+  assert.match(await pg3.locator(".ph .cap").first().innerText(), /Niebla/, "grid tile shows second line");
+  await pg3.locator(".ph").first().click(); await pg3.waitForTimeout(300);
+  const capTxt = await pg3.locator(".fr-cap").innerText();
+  assert.match(capTxt, /Misty morning ride/, "viewer keeps english line");
+  assert.match(capTxt, /Niebla/, "viewer adds second line");
+  assert.ok(await pg3.locator(".fr-cap .l2").isVisible(), "second line is its own element");
+  console.log("PASS multiline captions");
  } catch (e) { console.log("FAIL", e.message); process.exitCode = 1; }
  const errs = logs.filter(l => l.startsWith("PAGEERROR")); if (errs.length) { console.log(errs.join("\n")); process.exitCode = 1; }
  await b.close(); srv.close();});

@@ -3,7 +3,7 @@
  *   calendar.*  (events via REST), todo.* (subscribe), counter.* (stars), weather.*, person.*
  * One file, no build step.
  */
-const SKYFAM_VERSION = "0.14.0-photos";
+const SKYFAM_VERSION = "0.14.2-photos";
 
 const DAY_MS = 86400000;
 const pad = (n) => String(n).padStart(2, "0");
@@ -1316,7 +1316,7 @@ class SkyFamCard extends HTMLElement {
       const w = window.innerWidth;
       this._gridW = w;
       const cols = Math.max(2, Math.min(photos.length, w >= 900 ? 4 : w >= 640 ? 3 : 2));
-      return `<div class="ph-grid" style="columns:${cols}">${photos.map((p, i) => `<button class="ph" data-act="photo" data-i="${i}"><img loading="lazy" src="${esc(p.url)}" alt="">${p.caption ? `<span class="cap">${esc(p.caption)}</span>` : ""}</button>`).join("")}</div>`;
+      return `<div class="ph-grid" style="columns:${cols}">${photos.map((p, i) => `<button class="ph" data-act="photo" data-i="${i}"><img loading="lazy" src="${esc(p.url)}" alt="">${p.caption ? `<span class="cap">${this._capLines(p.caption)}</span>` : ""}</button>`).join("")}</div>`;
     })();
     return grid + (this._manifest.err ? `<div class="empty small">Manifest failed: ${esc(this._manifest.err)}${(this._config.photos || []).length ? " — pinned photos still shown." : ""}</div>` : "");
   }
@@ -1354,10 +1354,15 @@ class SkyFamCard extends HTMLElement {
     const clock = f.ss ? `<div class="fr-clock">${this._timeStr(now)}<small>${now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</small></div>` : "";
     const ctrls = f.ss ? "" : `<button class="fr-x" data-act="viewer-close" title="Close">✕</button><button class="fr-nav fr-prev" data-act="viewer-prev" title="Previous">‹</button><button class="fr-nav fr-next" data-act="viewer-next" title="Next">›</button><div class="fr-cnt">${f.i + 1} / ${photos.length}</div>`;
     host.className = `frame-host on${f.ss ? " ss" : ""}`;
-    host.innerHTML = `<div class="fr-scrim" data-act="frame-scrim"><img class="fr-bg" draggable="false" src="${esc(p.url)}" alt=""><img class="fr-img" draggable="false" src="${esc(p.url)}" alt="">${clock}${p.caption ? `<div class="fr-cap">${esc(p.caption)}</div>` : ""}${ctrls}</div>`;
+    host.innerHTML = `<div class="fr-scrim" data-act="frame-scrim"><img class="fr-bg" draggable="false" src="${esc(p.url)}" alt=""><img class="fr-img" draggable="false" src="${esc(p.url)}" alt="">${clock}${p.caption ? `<div class="fr-cap">${this._capLines(p.caption)}</div>` : ""}${ctrls}</div>`;
     // warm the next photo while this one is on screen
     const nx = photos[(f.i + 1) % photos.length];
     if (nx && nx.url !== p.url) { const im = new Image(); im.src = nx.url; }
+  }
+
+  _capLines(c) {
+    const L = String(c).split("\n").map((x) => x.trim()).filter(Boolean);
+    return L.length > 1 ? esc(L[0]) + '<br><span class="l2">' + esc(L[1]) + "</span>" : esc(c);
   }
 
   /* ---------- events ---------- */
@@ -1920,6 +1925,7 @@ textarea.in { resize:vertical; font-weight:500; } .row.wrap { flex-wrap:wrap; }
 .fr-bg, .fr-img { -webkit-user-drag:none; -webkit-touch-callout:none; }
 .fr-bg { position:absolute; inset:-8%; width:116%; height:116%; object-fit:cover; filter:blur(26px) saturate(1.25); opacity:.5; }
 .fr-img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+.fr-cap .l2, .ph .cap .l2 { display:block; opacity:.92; }
 .fr-clock { position:absolute; top:18px; left:22px; color:#fff; font-weight:800; font-size:30px; text-shadow:0 1px 10px #000; pointer-events:none; }
 .fr-clock small { display:block; font-size:13px; font-weight:600; opacity:.85; }
 .fr-cap { position:absolute; left:0; right:0; bottom:0; padding:26px 16px 12px; color:#fff; font-size:15px; font-weight:700; text-align:center; background:linear-gradient(transparent, #000c); pointer-events:none; }
