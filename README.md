@@ -23,7 +23,8 @@ It uses only native Home Assistant entities, so everything also works with voice
 - **Week** and **Month**: events colored by person. Tap a person chip to hide or show their events. Tap an event for details, or **＋** to add one.
 - **Events**: tap one for details, then **Edit** or **Delete**. For a repeating event you choose this one or this one and every later one. New events can be for more than one person (tick several; each gets a copy on their calendar, shown as one event) and can repeat (every day, week, 2 weeks, month or year, on chosen weekdays, until a date) and take notes. Edit and Delete only show when the calendar supports them (Local Calendar and Google do; CalDAV may not).
 - **Same event, two calendars**: an event with the same title, times and location on two people's calendars shows once, in both colors and in both Planner columns. Edits and deletes apply to every copy.
-- **Chores**: big tap targets grouped by Morning / Afternoon / Evening / Anytime, stars per chore, a progress ring, and confetti when a kid finishes everything. Add, edit and delete chores from the card. To move a chore to another kid, edit it and change who it's for; tick more than one kid to copy it.
+- **Chores**: big tap targets grouped by Morning / Afternoon / Evening / Anytime, stars per chore, a progress ring, and confetti when a kid finishes everything. Add, edit and delete chores from the card. To move a chore to another kid, edit it and change who it's for; tick more than one kid to copy it. Chores can repeat every 2 or 3 days, or every 2, 3 or 4 weeks on chosen days.
+- **Up for grabs**: a shared pool of chores on the Chores tab that any kid can take. Tap one, pick who's doing it, and it goes on that kid's chart for today (stars as usual). Overnight it leaves their chart and goes back to the pool. Shows once `grabs_list` is set.
 - **Lists**: every configured to-do list side by side, with add, check off, and show completed.
 - **Challenges**: one thing to do every day for a prize, like "🛏️ Sleep in your bed" 15 times for a Lego set. The kid taps **I did it today!** and gets a sticker (one a day). Missed days cost nothing; stickers just add up. At the goal: confetti, the prize goes on the Owed list, and the challenge starts over the next day. A parent (behind the PIN) can add, edit or delete a challenge and take a wrong sticker off. The tab shows once `challenges_list` is set.
 - **Rewards**: kids tap their star badge to trade stars for rewards. Rewards are edited from the card. **⭐ Adjust stars** on that screen lets a parent add or take a star, tap a demerit (like "Hitting −3") or set an exact total (behind the parent PIN when one is set).
@@ -66,7 +67,7 @@ On screens under 760px wide the side rail becomes a bottom tab bar and the views
 
 ## Setup
 
-**Quick way:** add the card (step 5 below) first, then open its **Edit** screen as an admin. Each person without a chore list or star counter gets a **✨ Create a chore list and star counter** button. **Chores and rewards** has **✨ Create rewards lists** and **🌙 Create the nightly chore reset** buttons. The buttons create the Local To-do lists, counters (step 1, minimum 0) and the reset automation, then fill them in for you. After you add another kid, press the reset button again so the automation includes their list.
+**Quick way:** add the card (step 5 below) first, then open its **Edit** screen as an admin. Each person without a chore list or star counter gets a **✨ Create a chore list and star counter** button. **Chores and rewards** has **✨ Create rewards lists**, **🙌 Create an up-for-grabs list** and **🌙 Create the nightly chore reset** buttons. The buttons create the Local To-do lists, counters (step 1, minimum 0) and the reset automation, then fill them in for you. After you add another kid, press the reset button again so the automation includes their list.
 
 To do it by hand instead:
 
@@ -147,6 +148,7 @@ rewards_owed_list: todo.skyfam_rewards_owed
 | `rewards_list` | none | A to-do list holding the rewards. Without it, `rewards:` from the config is used and can't be edited from the card. |
 | `rewards_owed_list` | none | A to-do list where redeemed rewards wait until a parent marks them given. Each item's description reads "Mia · 10⭐ · redeemed Nov 3". |
 | `challenges_list` | none | A to-do list for the **Challenges** tab, one item per challenge. The item is the challenge ("🛏️ Sleep in your bed") and its description holds the rest: "Leo · goal 15 · prize 🧸 Lego set · stickers 2026-11-20 2026-11-21". The editor can create it for you. |
+| `grabs_list` | none | A to-do list of chores up for grabs, written like a chore chart. A grabbed chore is added to the kid's chart for today and ticked off in the pool; the nightly reset reopens it, so add this list to the reset (the editor's reset button does). The editor can create it for you. |
 | `hide_pictures` | `false` | Show initials instead of photos. |
 | `rewards` | `[]` | Static rewards, as `name`, `cost`, `icon`. Only used when `rewards_list` is not set. |
 | `weather_entity` | none | Current temperature, today's high/low, and a forecast in each week column. |
@@ -174,6 +176,7 @@ Chores are plain to-do items, so they can also be added from the HA to-do screen
 - a time of day: `morning`, `afternoon`, `evening` (or `night`), or `anytime` (the default)
 - a star value written as `2⭐`
 - optional days: `mon,thu`, `weekdays`, `weekends` or full names like `saturday`. On other days the chore is hidden (edit mode still shows it, dimmed). No days means every day.
+- or a repeat: `every 2d 20261203` (every 2 days from Dec 3, 2026) or `every 2w 20261203` (every other week). A weekly repeat uses the picked days, or the start date's weekday if none. The start date has no dashes so the nightly reset never deletes it.
 - or a date, like `2026-11-04`, for a one-off chore. It shows only on that date (several dates work too) and the nightly reset deletes it once every date has passed. In the chore form, pick the date or tap **Today**.
 
 So `🛏️ Make your bed` with the description `morning 1⭐` shows under Morning and is worth 1 star. `🗑️ Trash out` with `evening 3⭐ tue,fri` shows only on Tuesdays and Fridays. `💌 Card for Grandma` with `anytime 2⭐ 2026-11-04` shows on November 4 only.
@@ -213,6 +216,7 @@ node today-lists-test.js shots-tl     # several lists stacked on Today
 node days-stars-test.js shots-ds      # day-based and one-off chores, star changes via counter increment/decrement
 node stars-adjust-test.js shots-sa    # parent star adjuster: PIN, +1/-1, set an exact total
 node today-options-test.js shots-to   # hiding past events, event weather, tab order
+node grabs-test.js shots-gr           # up-for-grabs pool and every-2-days / every-2-weeks chores
 ```
 
 Calendar events are read through `GET /api/calendars/<entity>`; to-do lists and the forecast through websocket subscriptions (`todo/item/subscribe`, `weather/subscribe_forecast`).

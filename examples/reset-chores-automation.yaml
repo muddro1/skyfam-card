@@ -2,7 +2,8 @@
 # and deletes one-off chores whose date (like 2026-11-04) has passed.
 # Stars already earned stay in the counters.
 # Paste into Settings > Automations > Create automation > Edit in YAML,
-# and list your own chore chart entities under for_each.
+# and list your own chore chart entities under for_each, plus your
+# up-for-grabs list if you use one (claimed chores go back to the pool).
 alias: "Chore charts: reset overnight"
 description: Reopens completed chores and removes past one-off chores on the kids' chore charts each night.
 mode: single
@@ -14,6 +15,7 @@ actions:
       for_each:
         - todo.mia_chore_chart
         - todo.leo_chore_chart
+        - todo.skyfam_up_for_grabs
       sequence:
         - variables:
             chart: "{{ repeat.item }}"

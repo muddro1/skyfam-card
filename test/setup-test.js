@@ -45,6 +45,13 @@ const srv = http.createServer((q, r) => { const p = path.join(root, decodeURICom
   ok((await reset.textContent()).includes("Update"), "reset button now says Update");
   await pg.screenshot({ path: `${out}/2-chores.png` });
 
+  await ed().locator('[data-setup="grabs"]').click(); await pg.waitForTimeout(1200);
+  c = await last();
+  ok(c.grabs_list === "todo.skyfam_up_for_grabs", "up-for-grabs list created: " + c.grabs_list);
+  await ed().locator('[data-setup="reset"]').click(); await pg.waitForTimeout(300);
+  const auto2 = await pg.evaluate(() => window.__automation);
+  ok(auto2.actions[0].repeat.for_each.join() === "todo.alex_s_chore_chart,todo.mia_chores,todo.leo_chores,todo.skyfam_up_for_grabs", "reset also reopens the pool: " + auto2.actions[0].repeat.for_each);
+
   console.log(logs.filter((l) => l.includes("rror")).join("\n"));
   await b.close(); srv.close();
 });

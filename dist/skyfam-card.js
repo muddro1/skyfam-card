@@ -3,7 +3,7 @@
  *   calendar.*  (events via REST), todo.* (subscribe), counter.* (stars), weather.*, person.*
  * One file, no build step.
  */
-const SKYFAM_VERSION = "0.13.0";
+const SKYFAM_VERSION = "0.14.0-beta.1";
 
 const DAY_MS = 86400000;
 const pad = (n) => String(n).padStart(2, "0");
@@ -56,6 +56,20 @@ const parseDays = (text) => {
   const set = new Set((String(text || "").toLowerCase().match(/[a-z]+/g) || []).flatMap((w) => DAY_WORDS[w] || []));
   return set.size && set.size < 7 ? [...set].sort() : null;
 };
+// "every 2d 20261203" / "every 2w 20261203": every n days or weeks from a start date. No dashes in
+// the date, so the overnight reset (which deletes chores whose dashed dates are past) leaves it alone.
+const parseEvery = (text) => {
+  const m = String(text || "").match(/every (\d+)([dw]) (\d{4})(\d{2})(\d{2})/);
+  return m && Number(m[1]) > 0 ? { n: Number(m[1]), unit: m[2], start: new Date(+m[3], +m[4] - 1, +m[5]) } : null;
+};
+const dayDiff = (a, b) => Math.round((startOfDay(a) - startOfDay(b)) / DAY_MS);
+// days: picked weekdays (weekly only); none picked means the start's weekday
+const everyToday = (ev, days, now) => {
+  if (ev.unit === "d") { const n = dayDiff(now, ev.start); return n >= 0 && n % ev.n === 0; }
+  const weeks = dayDiff(addDays(now, -now.getDay()), addDays(ev.start, -ev.start.getDay())) / 7;
+  return weeks >= 0 && weeks % ev.n === 0 && dayDiff(now, ev.start) >= 0 && (days || [ev.start.getDay()]).includes(now.getDay());
+};
+const EVERY = [{ v: "", label: "Every week" }, { v: "2d", label: "Every 2 days" }, { v: "3d", label: "Every 3 days" }, { v: "2w", label: "Every 2 weeks" }, { v: "3w", label: "Every 3 weeks" }, { v: "4w", label: "Every 4 weeks" }];
 // Repeat rules (RFC 5545 RRULE) for new events, and a plain-words version for the event details
 const RR_DAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 const REPEATS = [{ v: "", label: "Doesn't repeat" }, { v: "DAILY", label: "Every day" }, { v: "WEEKLY", label: "Every week" }, { v: "WEEKLY2", label: "Every 2 weeks" }, { v: "MONTHLY", label: "Every month" }, { v: "YEARLY", label: "Every year" }];
@@ -91,6 +105,12 @@ const CAL_DELETE = 2, CAL_UPDATE = 4; // calendar entity supported_features bits
 const dayLabel = (days) => days.map((d) => DAYS[d][0].toUpperCase() + DAYS[d].slice(1)).join(", ");
 // One-off chores carry dates ("2026-11-04") in the description and show only on those dates.
 const parseDates = (text) => String(text || "").match(/\d{4}-\d{2}-\d{2}/g);
+// "Every 2 weeks · Mon, Thu", or just the days for a plain weekly chore
+const everyLabel = (c) => {
+  const e = c.every, days = c.days ? dayLabel(c.days) : "";
+  if (!e) return days;
+  return `Every ${e.n > 1 ? `${e.n} ${e.unit === "d" ? "days" : "weeks"}` : e.unit === "d" ? "day" : "week"}${e.unit === "w" ? ` · ${days || dayLabel([e.start.getDay()])}` : ""}`;
+};
 const dateLabel = (dates) => dates.map((d) => parseLocalDate(d).toLocaleDateString([], { month: "short", day: "numeric" })).join(", ");
 
 class SkyFamCard extends HTMLElement {
@@ -162,7 +182,7 @@ class SkyFamCard extends HTMLElement {
   }
 
   _todoEntities() {
-    return [...new Set([...this._lists.map((l) => l.entity), ...this._people.map((p) => p.chores), this._config.rewards_list, this._config.rewards_owed_list, this._config.challenges_list].filter(Boolean))];
+    return [...new Set([...this._lists.map((l) => l.entity), ...this._people.map((p) => p.chores), this._config.rewards_list, this._config.rewards_owed_list, this._config.challenges_list, this._config.grabs_list].filter(Boolean))];
   }
   _teardown() {
     this._unsubs.forEach((u) => { try { Promise.resolve(u).then((f) => f && f()).catch(() => {}); } catch (e) {} });
@@ -380,15 +400,39 @@ class SkyFamCard extends HTMLElement {
     if (period === "night") period = "evening";
     const days = parseDays(item.description);
     const dates = parseDates(item.description);
+    const every = dates ? null : parseEvery(item.description);
     const now = new Date();
-    const today = dates ? dates.includes(ymd(now)) : !days || days.includes(now.getDay());
-    return { ...item, stars, period, days, dates, today, done: item.status === "completed" };
+    const today = dates ? dates.includes(ymd(now)) : every ? everyToday(every, days, now) : !days || days.includes(now.getDay());
+    return { ...item, stars, period, days, dates, every, today, done: item.status === "completed" };
   }
 
   // A kid's chores, only today's unless all is true.
   _chores(p, all) {
     const items = (this._todos[p.chores] || []).map((i) => this._parseChore(i));
     return all ? items : items.filter((i) => i.today);
+  }
+
+  // Kids with a chore chart, plus the up-for-grabs pool as one more "owner" so the chore form can add to it.
+  _choreOwners() {
+    const kids = this._people.filter((x) => x.chores);
+    const g = this._config.grabs_list;
+    return g ? [...kids, { name: "Up for grabs", initials: "🙌", color: "#d9a400", chores: g, pool: true }] : kids;
+  }
+
+  // Puts a pool chore on a kid's chart for today only (a dated one-off, so the overnight reset removes it)
+  // and ticks it off in the pool; the same reset reopens it there.
+  // shortcut: deleting the kid's copy doesn't put it back in the pool until the overnight reset; add an un-claim if families ask.
+  async _grabChore(kid, uid) {
+    const pool = this._config.grabs_list;
+    const raw = (this._todos[pool] || []).find((i) => i.uid === uid);
+    if (!raw || raw.status === "completed" || !kid.chores) return;
+    const c = this._parseChore(raw);
+    await this._svc("todo", "add_item", { item: raw.summary, description: `${c.period}${c.stars ? ` ${c.stars}⭐` : ""} ${ymd(new Date())}` }, { entity_id: kid.chores });
+    raw.status = "completed";
+    this._render();
+    try { await this._svc("todo", "update_item", { item: uid, status: "completed" }, { entity_id: pool }); }
+    catch (e) { raw.status = "needs_action"; this._render(); throw e; }
+    this._toast(`${raw.summary} is ${kid.name}'s today ✓`);
   }
 
   // Adds delta stars with counter.increment/decrement, one step per call. Each step is atomic in HA,
@@ -641,13 +685,15 @@ class SkyFamCard extends HTMLElement {
     if (!name) { this._toast("Give the chore a name"); return false; }
     const summary = (f.emoji.trim() ? f.emoji.trim() + " " : "") + name;
     // A date makes it a one-off, so chosen days are dropped.
-    const days = f.date ? f.date : f.days && f.days.length && f.days.length < 7 ? f.days.map((d) => DAYS[d]).join(",") : "";
-    const description = f.period + (f.stars > 0 ? ` ${f.stars}⭐` : "") + (days ? ` ${days}` : "");
-    const kids = this._people.filter((x) => x.chores && f.kids.includes(x.name));
+    // Every n days ignores picked days.
+    const every = !f.date && /^\d+[dw]$/.test(f.every || "") ? f.every : "";
+    const days = f.date ? f.date : !every.endsWith("d") && f.days && f.days.length && f.days.length < 7 ? f.days.map((d) => DAYS[d]).join(",") : "";
+    const description = f.period + (f.stars > 0 ? ` ${f.stars}⭐` : "") + (days ? ` ${days}` : "") + (every ? ` every ${every} ${(f.start || ymd(new Date())).replace(/-/g, "")}` : "");
+    const owners = this._choreOwners(), kids = owners.filter((x) => f.kids.includes(x.name));
     if (!kids.length) { this._toast("Pick who the chore is for"); return false; }
     // Editing keeps the item for its kid if still picked; other picked kids get a copy.
     // Reassigning adds the copies first, then removes the original, so a failed add loses nothing.
-    const owner = f.uid && this._people.find((x) => x.name === f.person);
+    const owner = f.uid && owners.find((x) => x.name === f.person);
     for (const p of kids) {
       if (p === owner) await this._svc("todo", "update_item", { item: f.uid, rename: summary, description }, { entity_id: p.chores });
       else await this._svc("todo", "add_item", { item: summary, description }, { entity_id: p.chores });
@@ -717,7 +763,7 @@ class SkyFamCard extends HTMLElement {
 
   // Puts uid right after prevUid, or right before nextUid when it's first in its group. Only the list order changes.
   async _moveChore(name, uid, nextUid, prevUid) {
-    const p = this._people.find((x) => x.name === name);
+    const p = this._choreOwners().find((x) => x.name === name);
     const raw = p && this._todos[p.chores];
     if (!raw) return;
     const old = raw.findIndex((i) => i.uid === uid);
@@ -1051,7 +1097,7 @@ class SkyFamCard extends HTMLElement {
     const bar = `<div class="chorebar"><button class="btn primary" data-act="chore-add">＋ Add chore</button>
       <button class="btn ${ed ? "on" : ""}" data-act="chore-edit">${ed ? "✓ Done editing" : "✏️ Edit chores"}</button>
       ${this._config.rewards_list ? `<button class="btn" data-act="rewards-edit">🎁 Edit rewards</button>` : ""}</div>`;
-    return bar + `<div class="chores ${ed ? "editing" : ""}">${kids.map((p) => {
+    return bar + `<div class="chores ${ed ? "editing" : ""}">${this._choreOwners().map((p) => {
       const all = this._chores(p, true);
       const items = all.filter((i) => i.today);
       const done = items.filter((i) => i.done).length;
@@ -1059,15 +1105,15 @@ class SkyFamCard extends HTMLElement {
         const g = (ed ? all : items).filter((i) => i.period === per.id);
         if (!g.length) return "";
         return `<div class="per"><h4>${per.icon} ${per.label}</h4>${g.map((i) => `
-          <button class="chore ${i.done ? "done" : ""} ${i.today ? "" : "offday"}" data-act="${ed ? "chore-open" : "chore"}" data-p="${esc(p.name)}" data-uid="${esc(i.uid)}">
-            ${ed ? `<span class="grip" data-grip title="Drag to reorder">⠿</span>` : ""}<span class="chk">${i.done ? "✓" : ""}</span><span class="ct">${esc(i.summary)}</span>${ed && (i.dates || i.days) ? `<span class="cd">${i.dates ? dateLabel(i.dates) : dayLabel(i.days)}</span>` : ""}${i.stars ? `<span class="cs">${i.stars}⭐</span>` : ""}${ed ? `<span class="pen">✏️</span>` : ""}</button>`).join("")}</div>`;
+          <button class="chore ${i.done ? "done" : ""} ${i.today ? "" : "offday"}" data-act="${ed ? "chore-open" : p.pool ? "grab" : "chore"}" data-p="${esc(p.name)}" data-uid="${esc(i.uid)}">
+            ${ed ? `<span class="grip" data-grip title="Drag to reorder">⠿</span>` : ""}<span class="chk">${i.done ? "✓" : ""}</span><span class="ct">${esc(i.summary)}</span>${ed && (i.dates || i.days || i.every) ? `<span class="cd">${i.dates ? dateLabel(i.dates) : everyLabel(i)}</span>` : ""}${i.stars ? `<span class="cs">${i.stars}⭐</span>` : ""}${ed ? `<span class="pen">✏️</span>` : ""}</button>`).join("")}</div>`;
       }).join("");
       const stars = p.stars && this._hass.states[p.stars];
       return `<div class="kid card" style="--c:${p.color}">
-        <div class="kid-head">${this._ring(done, items.length, p)}<div class="kh-txt"><b>${esc(p.name)}</b><span>${done} of ${items.length} done today</span></div>
+        <div class="kid-head">${this._ring(done, items.length, p)}<div class="kh-txt"><b>${esc(p.name)}</b><span>${done} of ${items.length} ${p.pool ? "taken" : "done"} today</span></div>
         ${stars ? `<button class="bank" data-act="rewards" data-p="${esc(p.name)}">⭐ ${esc(stars.state)}<small>Rewards</small></button>` : ""}</div>
         <div class="kid-body">${groups || `<div class="empty small">${all.length ? "No chores today 🎉" : "No chores yet"}</div>`}
-        ${ed || !groups ? `<button class="addrow" data-act="chore-add" data-p="${esc(p.name)}">＋ Add a chore for ${esc(p.name)}</button>` : ""}</div></div>`;
+        ${ed || !groups ? `<button class="addrow" data-act="chore-add" data-p="${esc(p.name)}">＋ Add a chore ${p.pool ? "up for grabs" : `for ${esc(p.name)}`}</button>` : ""}</div></div>`;
     }).join("")}${this._owedPanel()}</div>`;
   }
 
@@ -1192,7 +1238,8 @@ class SkyFamCard extends HTMLElement {
         <div class="row"><button class="btn step" data-act="step" data-d="-1">−</button><input class="in cost" type="number" min="1" name="cost" value="${m.cost || 5}"><span class="star-lbl">⭐ stars</span><button class="btn step" data-act="step" data-d="1">＋</button></div>
         <div class="row end">${m.uid ? `<button class="btn danger" data-act="reward-del">Delete</button><span class="grow"></span>` : ""}<button class="btn" data-act="rewards-back">Cancel</button><button class="btn primary" data-act="reward-save">Save</button></div>`;
     } else if (m.type === "chore-form") {
-      const kids = this._people.filter((x) => x.chores);
+      const kids = this._choreOwners();
+      const everies = EVERY.some((o) => o.v === (m.every || "")) ? EVERY : [...EVERY, { v: m.every, label: everyLabel({ every: parseEvery(`every ${m.every} 20000102`) }) }];
       inner = `<h2>${m.uid ? "Edit chore" : "New chore"}</h2>
         <div class="row"><input class="in emoji" name="emoji" value="${esc(m.emoji || "")}" placeholder="🙂"><input class="in" name="name" value="${esc(m.name || "")}" placeholder="Chore name, like Feed the dog"></div>
         <div class="emojis">${CHORE_EMOJI.map((e) => `<button data-act="emoji-pick" data-e="${e}">${e}</button>`).join("")}</div>
@@ -1200,8 +1247,11 @@ class SkyFamCard extends HTMLElement {
         <div class="who">${kids.map((k) => `<label class="whochip" style="--c:${k.color}"><input type="checkbox" name="kid" value="${esc(k.name)}" ${m.kids.includes(k.name) ? "checked" : ""}><span>${esc(k.name)}</span></label>`).join("")}</div>
         <div class="lbl">When</div>
         <div class="who">${PERIODS.map((per) => `<label class="whochip" style="--c:var(--accent)"><input type="radio" name="period" value="${per.id}" ${m.period === per.id ? "checked" : ""}><span>${per.icon} ${per.label}</span></label>`).join("")}</div>
-        <div class="lbl">Days <small>(none picked = every day)</small></div>
-        <div class="who">${[0, 1, 2, 3, 4, 5, 6].map((i) => (i + (Number(this._config.first_day) || 0)) % 7).map((d) => `<label class="whochip" style="--c:var(--accent)"><input type="checkbox" name="day" value="${d}" ${(m.days || []).includes(d) ? "checked" : ""}><span>${dayLabel([d])}</span></label>`).join("")}</div>
+        <div class="lbl">Repeat</div>
+        <div class="row"><select class="in" name="every">${everies.map((o) => `<option value="${o.v}" ${o.v === (m.every || "") ? "selected" : ""}>${o.label}</option>`).join("")}</select>
+          <label class="ev-start row"><span class="star-lbl">starting</span><input class="in" type="date" name="start" value="${esc(m.start || ymd(new Date()))}"></label></div>
+        <div class="ev-days"><div class="lbl">Days <small>(none picked = every day, or the start day if repeating)</small></div>
+        <div class="who">${[0, 1, 2, 3, 4, 5, 6].map((i) => (i + (Number(this._config.first_day) || 0)) % 7).map((d) => `<label class="whochip" style="--c:var(--accent)"><input type="checkbox" name="day" value="${d}" ${(m.days || []).includes(d) ? "checked" : ""}><span>${dayLabel([d])}</span></label>`).join("")}</div></div>
         <div class="lbl">Or only on <small>(one-off)</small></div>
         <div class="row"><input class="in" type="date" name="date" value="${esc(m.date || "")}"><button class="btn" data-act="date-today">Today</button></div>
         <div class="lbl">Stars earned</div>
@@ -1232,6 +1282,10 @@ class SkyFamCard extends HTMLElement {
     } else if (m.type === "pin") {
       inner = `<h2>Parent PIN</h2><div class="pin-dots">${"•".repeat(m.entered.length) || "&nbsp;"}</div>
         <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, "", 0, "⌫"].map((d) => d === "" ? "<span></span>" : `<button data-act="pin" data-d="${d}">${d}</button>`).join("")}</div>
+        <div class="row end"><button class="btn" data-act="close">Cancel</button></div>`;
+    } else if (m.type === "grab") {
+      inner = `<h2>Who's doing ${esc(m.name)}?</h2>
+        <div class="who">${this._people.filter((x) => x.chores).map((k) => `<button class="btn" style="--c:${k.color}" data-act="grab-kid" data-p="${esc(k.name)}">${esc(k.name)}</button>`).join("")}</div>
         <div class="row end"><button class="btn" data-act="close">Cancel</button></div>`;
     } else if (m.type === "confirm") {
       inner = `<h2>${esc(m.text)}</h2><div class="row end"><button class="btn" data-act="close">No</button><button class="btn primary" data-act="confirm-yes">Yes</button></div>`;
@@ -1366,6 +1420,17 @@ class SkyFamCard extends HTMLElement {
         break;
       }
       case "chore-edit": this._gate(() => { this._editChores = !this._editChores; this._render(); }); break;
+      case "grab": {
+        const raw = (this._todos[this._config.grabs_list] || []).find((i) => i.uid === el.dataset.uid);
+        if (raw && raw.status !== "completed") this._openModal({ type: "grab", uid: raw.uid, name: raw.summary });
+        break;
+      }
+      case "grab-kid": {
+        const p = this._people.find((x) => x.name === el.dataset.p), uid = this._modal.uid;
+        this._closeModal();
+        if (p) this._grabChore(p, uid).catch(() => {});
+        break;
+      }
       case "chore-add": {
         const kids = this._people.filter((x) => x.chores).map((x) => x.name);
         const preset = el.dataset.p ? [el.dataset.p] : kids;
@@ -1373,27 +1438,28 @@ class SkyFamCard extends HTMLElement {
         break;
       }
       case "chore-open": {
-        const p = this._people.find((x) => x.name === el.dataset.p);
+        const p = this._choreOwners().find((x) => x.name === el.dataset.p);
         const raw = p && (this._todos[p.chores] || []).find((i) => i.uid === el.dataset.uid);
         if (!raw) break;
         const c = this._parseChore(raw);
         const [emoji, name] = splitEmoji(raw.summary);
-        this._openModal({ type: "chore-form", uid: raw.uid, person: p.name, emoji, name, period: c.period, stars: c.stars, days: c.days || [], date: (c.dates || [])[0] || "", kids: [p.name] });
+        this._openModal({ type: "chore-form", uid: raw.uid, person: p.name, emoji, name, period: c.period, stars: c.stars, days: c.days || [], date: (c.dates || [])[0] || "", kids: [p.name],
+          every: c.every ? c.every.n + c.every.unit : "", start: c.every ? ymd(c.every.start) : "" });
         break;
       }
       case "chore-save": {
         const mod = this.shadowRoot.querySelector(".modal");
         const val = (n) => { const x = mod.querySelector(`[name="${n}"]:checked`) || mod.querySelector(`[name="${n}"]`); return x ? x.value : ""; };
         const f = { uid: this._modal.uid, person: this._modal.person, emoji: val("emoji"), name: val("name"), period: val("period") || "anytime",
-          stars: Number(val("stars")) || 0, date: val("date"), days: [...mod.querySelectorAll('[name="day"]:checked')].map((x) => Number(x.value)), kids: [...mod.querySelectorAll('[name="kid"]:checked')].map((x) => x.value) };
+          stars: Number(val("stars")) || 0, date: val("date"), every: val("every"), start: val("start"), days: [...mod.querySelectorAll('[name="day"]:checked')].map((x) => Number(x.value)), kids: [...mod.querySelectorAll('[name="kid"]:checked')].map((x) => x.value) };
         el.disabled = true;
         this._saveChore(f).then((ok) => { if (ok) { this._closeModal(); this._toast(!f.uid ? "Chore added ✓" : f.kids.includes(f.person) ? "Chore updated ✓" : `Chore moved to ${f.kids.join(" and ")} ✓`); } else el.disabled = false; }).catch(() => (el.disabled = false));
         break;
       }
       case "chore-del": {
         const m = this._modal;
-        const p = this._people.find((x) => x.name === m.person);
-        this._openModal({ type: "confirm", text: `Delete “${m.name}” from ${m.person}'s chores?`, onYes: async () => {
+        const p = this._choreOwners().find((x) => x.name === m.person);
+        this._openModal({ type: "confirm", text: `Delete “${m.name}” from ${p.pool ? "the up-for-grabs pool" : `${m.person}'s chores`}?`, onYes: async () => {
           await this._svc("todo", "remove_item", { item: m.uid }, { entity_id: p.chores });
           this._toast("Chore deleted");
         } });
@@ -1671,7 +1737,9 @@ h4 { margin:14px 0 8px; font-size:15px; color:var(--mute); font-weight:800; }
 .btn:disabled { opacity:.5; }
 .modal:has(input[name="allDay"]:checked) .times { display:none; }
 .rr-more { display:none; flex-direction:column; gap:10px; } .modal:has(select[name="repeat"] option:checked:not([value=""])) .rr-more { display:flex; }
-.rr-days { display:none; } .modal:has(select[name="repeat"] option:checked[value^="WEEKLY"]) .rr-days { display:flex; }
+.rr-days { display:none; }
+.ev-start { display:none; align-items:center; gap:8px; } .modal:has(select[name="every"] option:checked:not([value=""])) .ev-start { display:flex; }
+.modal:has(select[name="every"] option:checked[value$="d"]) .ev-days { display:none; } .modal:has(select[name="repeat"] option:checked[value^="WEEKLY"]) .rr-days { display:flex; }
 .rr-until { align-items:center; gap:10px; font-weight:700; color:var(--mute); } .rr-until span { white-space:nowrap; }
 textarea.in { resize:vertical; font-weight:500; } .row.wrap { flex-wrap:wrap; }
 .a-whos { display:flex; flex-wrap:wrap; gap:4px; justify-content:flex-end; } p.a-whos { justify-content:flex-start; }
@@ -1798,7 +1866,7 @@ const ED_LABELS = {
   name: "Name", initials: "Initials", calendars: "Calendars", add_calendar: "New events go to",
   person: "Person (photo and home / away dot)", picture: "Picture URL", hide_pictures: "Use initials instead of photos", chores: "Chore list", stars: "Star counter",
   prefix_titles: "Title new events \"[Name] - Event\"", read_only: "Read only",
-  entity: "To-do list", today: "Show on Today", today_list_items: "Items per list on Today", rewards_list: "Rewards list", rewards_owed_list: "Owed rewards list", challenges_list: "Challenges list", demerits: "Demerits", parent_pin: "Parent PIN",
+  entity: "To-do list", today: "Show on Today", today_list_items: "Items per list on Today", rewards_list: "Rewards list", rewards_owed_list: "Owed rewards list", challenges_list: "Challenges list", grabs_list: "Up for grabs list", demerits: "Demerits", parent_pin: "Parent PIN",
   planner_start_hour: "Day starts at (hour)", planner_end_hour: "Day ends at (hour)",
   planner_hour_height: "Hour height", planner_shared_name: "Shared column name",
   height_offset: "Height offset", tabs: "Tabs", header_buttons: "Header buttons", today_past_events: "Past events on Today", event_weather: "Show the forecast on Today's events",
@@ -1814,6 +1882,7 @@ const ED_HELP = {
   rewards_list: "A Local To-do list. Each item is a reward and its description is the cost, like \"10⭐\"",
   today_list_items: "When more than one list shows on Today, each shows this many items, then a \"+ more\" link",
   rewards_owed_list: "A Local To-do list. Each redeemed reward is added here until a parent marks it given",
+  grabs_list: "A Local To-do list of chores any kid can grab for the day. Same format as a chore chart. A grabbed chore goes to that kid's chart for today and back to the pool overnight",
   challenges_list: "A Local To-do list for the Challenges tab: do one thing every day, get a sticker, win a prize. The tab shows once this is set",
   demerits: "Quick buttons on the Adjust stars screen that take stars away, like \"Hitting\" for 3",
   parent_pin: "Asked before editing chores or rewards. Leave blank for no PIN",
@@ -1872,6 +1941,7 @@ const ED_SCHEMA = {
     { name: "rewards_list", selector: edEnt("todo") },
     { name: "rewards_owed_list", selector: edEnt("todo") },
     { name: "challenges_list", selector: edEnt("todo") },
+    { name: "grabs_list", selector: edEnt("todo") },
     { name: "demerits", selector: { object: { multiple: true, label_field: "name", fields: {
       name: { label: "Name", selector: { text: {} } },
       icon: { label: "Icon (emoji)", selector: { text: {} } },
@@ -1891,7 +1961,7 @@ const ED_SCHEMA = {
 };
 
 const ED_ORDER = ["type", "title", "weather_entity", "default_view", "theme", "first_day", "idle_return_minutes", "hide_pictures", "tabs", "today_past_events", "event_weather", "header_buttons", "people", "shared", "lists",
-  "rewards_list", "rewards_owed_list", "challenges_list", "rewards", "demerits", "parent_pin", "planner_start_hour", "planner_end_hour", "planner_hour_height", "planner_shared_name", "height_offset", "today_list_items"];
+  "rewards_list", "rewards_owed_list", "challenges_list", "grabs_list", "rewards", "demerits", "parent_pin", "planner_start_hour", "planner_end_hour", "planner_hour_height", "planner_shared_name", "height_offset", "today_list_items"];
 const ED_ITEM_ORDER = ["name", "initials", "color", "calendars", "add_calendar", "person", "picture", "chores", "stars", "prefix_titles", "read_only", "entity", "today"];
 
 const edClean = (o, order) => {
@@ -1979,10 +2049,11 @@ class SkyFamCardEditor extends HTMLElement {
     const out = [];
     if (!c.rewards_list || !c.rewards_owed_list) out.push(btn("rewards", "✨ Create rewards lists", "Makes \"SkyFam Rewards\" and \"SkyFam Rewards Owed\" Local To-do lists and fills them in here"));
     if (!c.challenges_list) out.push(btn("challenges", "🏆 Create a challenges list", "Makes a \"SkyFam Challenges\" Local To-do list and turns on the Challenges tab"));
+    if (!c.grabs_list) out.push(btn("grabs", "🙌 Create an up-for-grabs list", "Makes a \"SkyFam Up for Grabs\" Local To-do list: chores any kid can claim for the day. Then update the nightly reset so claimed chores come back"));
     const kids = c.people.filter((p) => p.chores);
     if (kids.length) {
       const exists = this._setupDone.has("reset") || Object.values(h.states || {}).some((s) => s.entity_id && s.entity_id.startsWith("automation.") && s.attributes && s.attributes.id === SF_RESET_ID);
-      out.push(btn("reset", `🌙 ${exists ? "Update" : "Create"} the nightly chore reset`, `An automation that reopens finished chores at 00:05 and deletes past one-off chores for ${esc(kids.map((p) => p.name).join(", "))}. Press again after you add a kid`));
+      out.push(btn("reset", `🌙 ${exists ? "Update" : "Create"} the nightly chore reset`, `An automation that reopens finished chores at 00:05 and deletes past one-off chores for ${esc(kids.map((p) => p.name).join(", "))}${c.grabs_list ? " and the up-for-grabs pool" : ""}. Press again after you add a kid`));
     }
     return out.join("");
   }
@@ -2007,8 +2078,10 @@ class SkyFamCardEditor extends HTMLElement {
         if (!this._config.rewards_owed_list) { const e = await sfCreateTodo(h, "SkyFam Rewards Owed"); put((c) => (c.rewards_owed_list = e)); }
       } else if (key === "challenges") {
         if (!this._config.challenges_list) { const e = await sfCreateTodo(h, "SkyFam Challenges"); put((c) => (c.challenges_list = e)); }
+      } else if (key === "grabs") {
+        if (!this._config.grabs_list) { const e = await sfCreateTodo(h, "SkyFam Up for Grabs"); put((c) => (c.grabs_list = e)); }
       } else if (key === "reset") {
-        await h.callApi("POST", `config/automation/config/${SF_RESET_ID}`, sfResetAutomation(this._config.people.map((p) => p.chores).filter(Boolean)));
+        await h.callApi("POST", `config/automation/config/${SF_RESET_ID}`, sfResetAutomation([...this._config.people.map((p) => p.chores), this._config.grabs_list].filter(Boolean)));
         this._setupDone.add("reset");
       } else {
         const i = Number(key.split("-")[1]), name = this._config.people[i].name || `Person ${i + 1}`;
@@ -2128,7 +2201,7 @@ class SkyFamCardEditor extends HTMLElement {
         if (!(this._config.header_buttons || []).length) delete this._config.header_buttons;
         if (!this._config.tabs || !this._config.tabs.length || this._config.tabs.join() === NAV.map((n) => n.id).join()) delete this._config.tabs;
       });
-    this._form(slot("chores"), ED_SCHEMA.chores, () => (c = this._config, { rewards_list: c.rewards_list, rewards_owed_list: c.rewards_owed_list, challenges_list: c.challenges_list, demerits: c.demerits || [], parent_pin: c.parent_pin == null ? "" : String(c.parent_pin) }),
+    this._form(slot("chores"), ED_SCHEMA.chores, () => (c = this._config, { rewards_list: c.rewards_list, rewards_owed_list: c.rewards_owed_list, challenges_list: c.challenges_list, grabs_list: c.grabs_list, demerits: c.demerits || [], parent_pin: c.parent_pin == null ? "" : String(c.parent_pin) }),
       (v) => { set(v); if (!(this._config.demerits || []).length) delete this._config.demerits; });
     slot("chores").insertAdjacentHTML("beforeend", `<div data-setup-box="chores"></div>`);
     this._form(slot("planner"), ED_SCHEMA.planner,
