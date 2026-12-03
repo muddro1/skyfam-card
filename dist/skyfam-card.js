@@ -3,7 +3,7 @@
  *   calendar.*  (events via REST), todo.* (subscribe), counter.* (stars), weather.*, person.*
  * One file, no build step.
  */
-const SKYFAM_VERSION = "0.14.0-beta.2";
+const SKYFAM_VERSION = "0.14.0-beta.3";
 
 const DAY_MS = 86400000;
 const pad = (n) => String(n).padStart(2, "0");
@@ -1108,7 +1108,7 @@ class SkyFamCard extends HTMLElement {
     const bar = `<div class="chorebar"><button class="btn primary" data-act="chore-add">＋ Add chore</button>
       <button class="btn ${ed ? "on" : ""}" data-act="chore-edit">${ed ? "✓ Done editing" : "✏️ Edit chores"}</button>
       ${this._config.rewards_list ? `<button class="btn" data-act="rewards-edit">🎁 Edit rewards</button>` : ""}</div>`;
-    return bar + `<div class="chores ${ed ? "editing" : ""}">${this._choreOwners().map((p) => {
+    const col = (p) => {
       const all = this._chores(p, true);
       const items = all.filter((i) => i.today);
       const done = items.filter((i) => i.done).length;
@@ -1125,7 +1125,11 @@ class SkyFamCard extends HTMLElement {
         ${stars ? `<button class="bank" data-act="rewards" data-p="${esc(p.name)}">⭐ ${esc(stars.state)}<small>Rewards</small></button>` : ""}</div>
         <div class="kid-body">${groups || `<div class="empty small">${all.length ? "No chores today 🎉" : "No chores yet"}</div>`}
         ${ed || !groups ? `<button class="addrow" data-act="chore-add" data-p="${esc(p.name)}">＋ Add a chore ${p.pool ? "up for grabs" : `for ${esc(p.name)}`}</button>` : ""}</div></div>`;
-    }).join("")}${this._owedPanel()}</div>`;
+    };
+    const pool = this._choreOwners().find((p) => p.pool);
+    // the pool and the Owed list share one column, stacked
+    const side = (pool ? col(pool) : "") + this._owedPanel();
+    return bar + `<div class="chores ${ed ? "editing" : ""}">${kids.map(col).join("")}${side ? `<div class="side">${side}</div>` : ""}</div>`;
   }
 
   _listPanel(l, compact, limit = 0) {
@@ -1704,6 +1708,7 @@ h4 { margin:14px 0 8px; font-size:15px; color:var(--mute); font-weight:800; }
 /* chores */
 .chores { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:18px; }
 .kid { background:color-mix(in srgb, var(--c) 9%, var(--card)); }
+.chores .side { display:flex; flex-direction:column; gap:18px; min-width:0; }
 .kid-head { display:flex; align-items:center; gap:14px; } .kh-txt { flex:1; } .kh-txt b { font-size:24px; display:block; } .kh-txt span { color:var(--mute); font-weight:700; }
 .kid-head .ringw { width:68px; height:68px; }
 .bank { display:flex; flex-direction:column; align-items:center; background:var(--card); border-radius:18px; padding:8px 14px; font-size:22px; font-weight:900; color:#b88400; } .bank small { font-size:12px; color:var(--mute); }

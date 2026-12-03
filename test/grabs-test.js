@@ -48,6 +48,7 @@ const srv = http.createServer((q, r) => { const p = path.join(root, decodeURICom
   // the pool column
   const pool = c().locator(".kid:has-text('Up for grabs')");
   ok((await pool.count()) === 1, "Up for grabs column shows when grabs_list is set");
+  ok((await c().locator(".chores > .side > .kid:has-text('Up for grabs') + .owed").count()) === 1, "pool and Owed stack in one column, pool on top");
   ok((await pool.locator(".chore").count()) === 3 && (await pool.locator(".chore.done").count()) === 1, "pool shows open and taken chores");
   await shot("1-pool");
 
