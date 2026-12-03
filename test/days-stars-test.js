@@ -25,10 +25,12 @@ const srv=http.createServer((q,r)=>{const p=path.join(root,decodeURIComponent(q.
   await c().locator("[data-act=chore-edit]").click(); await pg.waitForTimeout(200);
   assert.equal(await c().locator(".chore.offday:has-text('Card for Grandma') .cd").count(), 1, "past one-off dimmed with date in edit mode");
   await c().locator("[data-act=chore-edit]").click(); await pg.waitForTimeout(200);
-  // add a one-off for today with the Today button; days picked are dropped
+  // add a one-off for today: days picked first are dropped once One day is chosen
   await c().locator("[data-act=chore-add]").first().click();
   await c().locator('.modal [name=name]').fill("Water the plants");
+  await c().locator(".modal [name=unit]").selectOption("w");
   await c().locator(`.modal label:has(input[name=day][value="${(today + 1) % 7}"]) span`).click();
+  await c().locator(".modal label:has(input[name=kind][value=once]) span").click();
   await c().locator("[data-act=date-today]").click(); await shot("4-form-oneoff");
   await c().locator("[data-act=chore-save]").click(); await pg.waitForTimeout(200);
   const ymdToday = await pg.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; });

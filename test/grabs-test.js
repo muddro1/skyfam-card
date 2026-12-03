@@ -23,6 +23,9 @@ const srv = http.createServer((q, r) => { const p = path.join(root, decodeURICom
       wDays: on(`anytime ${dn[now.getDay()]} every 2w ${f(-14)}`), wOtherDay: on(`anytime ${other} every 2w ${f(-14)}`),
       dashedDateWins: on(`anytime every 2d ${f(0)} 1999-01-01`),
       upper: on(`anytime Every  2W ${f(-14)}`), upperOff: on(`anytime EVERY 2w ${f(-7)}`),
+      futureStart: on(`anytime every 1d ${f(1)}`),
+      for3: on(`anytime every 1d ${f(-2)} for 3`), for2: on(`anytime every 1d ${f(-2)} for 2`),
+      untilPast: on(`anytime every 1d ${f(-5)} until ${f(-1)}`), untilToday: on(`anytime every 1d ${f(-5)} until ${f(0)}`),
       all7: on(`anytime sun,mon,tue,wed,thu,fri,sat every 2w ${f(-14 - now.getDay())}`), // starts on a Sunday; before the fix only Sundays showed
     };
   });
@@ -31,6 +34,9 @@ const srv = http.createServer((q, r) => { const p = path.join(root, decodeURICom
   ok(t.wDays && !t.wOtherDay, "every 2 weeks with picked days uses those days");
   ok(!t.dashedDateWins, "a one-off date still wins over a repeat");
   ok(t.upper && !t.upperOff, "repeat is read in any case and with extra spaces");
+  ok(!t.futureStart, "a repeat starting tomorrow doesn't show today");
+  ok(t.for3 && !t.for2, "ends after N times: the 3rd day shows for 3, not for 2");
+  ok(!t.untilPast && t.untilToday, "ends on a date: shows through that date, not after");
   ok(t.all7, "every 2 weeks with all 7 days ticked runs every day of the on-week");
 
   // weeks follow first_day: Monday-first, start Mon Dec 7 2026, every 2 weeks on Sun and Mon
@@ -43,6 +49,13 @@ const srv = http.createServer((q, r) => { const p = path.join(root, decodeURICom
     if (on) fdDays.push(d);
   }
   ok(fdDays.join() === "7,13,21,27", "Monday-first weeks: Dec 7, 13, 21, 27: " + fdDays.join());
+  // monthly on the 31st skips months without one
+  const mDays = [];
+  for (const [y, mo, d] of [[2027, 0, 31], [2027, 1, 28], [2027, 2, 31], [2027, 3, 30], [2027, 4, 31], [2027, 4, 30]]) {
+    await wk.clock.setFixedTime(new Date(y, mo, d, 10));
+    if (await wk.evaluate(() => window.card._parseChore({ uid: "x", summary: "x", description: "anytime every 1m 20270131", status: "needs_action" }).today)) mDays.push(`${mo + 1}/${d}`);
+  }
+  ok(mDays.join() === "1/31,3/31,5/31", "monthly on the 31st: Jan, Mar, May only: " + mDays.join());
   await wk.close();
 
   // the pool column
@@ -79,30 +92,46 @@ const srv = http.createServer((q, r) => { const p = path.join(root, decodeURICom
   ok((await pool.locator(".chore:has-text('Water plants')").getAttribute("class")).split(" ").indexOf("done") < 0, "pool shows it open again");
   await pg.evaluate(() => { const k = window.card; k._hass = window.__h; });
 
-  // edit a pool chore through the normal form, and save an every-2-weeks schedule
+  // edit a pool chore through the calendar-style repeat form
+  const saved = () => (svc("update_item").filter((x) => x.data.item === "g2" && x.data.description).pop() || { data: {} }).data.description;
+  const open = async () => { await pool.locator(".chore:has-text('Sweep the porch')").click(); await pg.waitForTimeout(200); };
   await c().locator("[data-act=chore-edit]").click(); await pg.waitForTimeout(200);
-  await pool.locator(".chore:has-text('Sweep the porch')").click(); await pg.waitForTimeout(200);
+  await open();
   ok((await modal().locator("[name=kid][value='Up for grabs']").isChecked()), "edit form has the pool as owner");
-  await modal().locator("[name=every]").selectOption("2w");
-  ok(await modal().locator("[name=start]").isVisible(), "start date shows for a repeat");
+  ok(!(await modal().locator(".ev-days").isVisible()) && !(await modal().locator(".ev-once").isVisible()), "every day: no day picker, no one-off date");
+  await modal().locator("[name=n]").fill("2"); await modal().locator("[name=unit]").selectOption("w");
+  ok(await modal().locator(".ev-days").isVisible(), "weeks show Repeat on");
   await shot("4-form");
   await modal().locator("[data-act=chore-save]").click(); await pg.waitForTimeout(300);
-  const ed = svc("update_item").filter((x) => x.target.entity_id === "todo.skyfam_grabs" && x.data.description);
-  ok(ed.length === 1 && ed[0].data.description === `anytime 2⭐ every 2w ${today.replace(/-/g, "")}`, "saved every 2 weeks from today: " + (ed[0] && ed[0].data.description));
+  ok(saved() === `anytime 2⭐ every 2w ${today.replace(/-/g, "")}`, "saved every 2 weeks from today: " + saved());
   ok((await pool.locator(".cd").first().innerText()).startsWith("Every 2 weeks"), "edit mode shows the schedule");
 
-  // every 2 days hides the day picker
-  await pool.locator(".chore:has-text('Sweep the porch')").click(); await pg.waitForTimeout(200);
-  ok((await modal().locator("[name=every]").inputValue()) === "2w", "form reopens with the saved repeat");
-  await modal().locator("[name=every]").selectOption("2d");
-  ok(!(await modal().locator(".ev-days").isVisible()), "day picker hides for every N days");
-  await modal().locator("[name=every]").selectOption("");
-  await modal().locator("[name=date]").fill(today);
-  await modal().locator("[name=every]").selectOption("2w");
-  ok(!(await modal().locator(".ev-once").isVisible()), "one-off date hides when a repeat is picked");
+  await open();
+  ok((await modal().locator("[name=n]").inputValue()) === "2" && (await modal().locator("[name=unit]").inputValue()) === "w", "form reopens with the saved repeat");
+  await modal().locator("[name=unit]").selectOption("d");
+  ok(!(await modal().locator(".ev-days").isVisible()), "day picker hides for days");
+  await modal().locator("label:has([name=end][value=after])").click(); await modal().locator("[name=count]").fill("5");
   await modal().locator("[data-act=chore-save]").click(); await pg.waitForTimeout(300);
-  const last = svc("update_item").filter((x) => x.data.item === "g2" && x.data.description).pop();
-  ok(last && last.data.description.includes("every 2w") && !last.data.description.includes(today), "the repeat wins over a hidden date: " + (last && last.data.description));
+  ok(saved() === `anytime 2⭐ every 2d ${today.replace(/-/g, "")} for 5`, "ends after 5 times: " + saved());
+
+  await open();
+  ok(await modal().locator("[name=end][value=after]").isChecked() && (await modal().locator("[name=count]").inputValue()) === "5", "end reopens as After 5");
+  await modal().locator("label:has([name=end][value=on])").click(); await modal().locator("[name=until]").fill("2000-01-01");
+  await modal().locator("[data-act=chore-save]").click(); await pg.waitForTimeout(300);
+  ok((await modal().count()) === 1, "an end date before the start is refused");
+  await modal().locator("label:has([name=kind][value=once])").click();
+  ok(!(await modal().locator(".ev-rep").isVisible()) && (await modal().locator(".ev-once").isVisible()), "One day swaps the repeat for a date");
+  await modal().locator("[data-act=date-today]").click();
+  await modal().locator("[data-act=chore-save]").click(); await pg.waitForTimeout(300);
+  ok(saved() === `anytime 2⭐ ${today}`, "one day saves just the date: " + saved());
+
+  // every day starting tomorrow keeps its start (the short form would show it today)
+  await open();
+  await modal().locator("label:has([name=kind][value=repeat])").click();
+  const tmr = await pg.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; });
+  await modal().locator("[name=start]").fill(tmr);
+  await modal().locator("[data-act=chore-save]").click(); await pg.waitForTimeout(300);
+  ok(saved() === `anytime 2⭐ every 1d ${tmr.replace(/-/g, "")}`, "every day from tomorrow keeps the start: " + saved());
 
   ok(!logs.some((l) => l.startsWith("PAGEERROR")), "no page errors: " + logs.filter((l) => l.startsWith("PAGEERROR")).join(" | "));
   await b.close(); srv.close();

@@ -3,7 +3,7 @@
  *   calendar.*  (events via REST), todo.* (subscribe), counter.* (stars), weather.*, person.*
  * One file, no build step.
  */
-const SKYFAM_VERSION = "0.14.0-beta.3";
+const SKYFAM_VERSION = "0.14.0-beta.4";
 
 const DAY_MS = 86400000;
 const pad = (n) => String(n).padStart(2, "0");
@@ -56,22 +56,35 @@ const parseDays = (text) => {
   const set = new Set((String(text || "").toLowerCase().match(/[a-z]+/g) || []).flatMap((w) => DAY_WORDS[w] || []));
   return set.size ? [...set].sort() : null;
 };
-// "every 2d 20261203" / "every 2w 20261203": every n days or weeks from a start date. No dashes in
-// the date, so the overnight reset (which deletes chores whose dashed dates are past) leaves it alone.
+// "every 2w 20261203", optionally ending "until 20270304" or "for 13" (times): every n days, weeks or months
+// from a start date. No dashes in the dates, so the overnight reset (which deletes chores whose dashed dates
+// are past) leaves them alone.
+const ymd8 = (y, m, d) => new Date(+y, +m - 1, +d);
 const parseEvery = (text) => {
-  const m = String(text || "").match(/every\s+(\d+)\s*([dw])\s+(\d{4})(\d{2})(\d{2})/i);
-  return m && Number(m[1]) > 0 ? { n: Number(m[1]), unit: m[2].toLowerCase(), start: new Date(+m[3], +m[4] - 1, +m[5]) } : null;
+  const m = String(text || "").match(/every\s+(\d+)\s*([dwm])\s+(\d{4})(\d{2})(\d{2})(?:\s+until\s+(\d{4})(\d{2})(\d{2})|\s+for\s+(\d+))?/i);
+  if (!m || !(Number(m[1]) > 0)) return null;
+  return { n: Number(m[1]), unit: m[2].toLowerCase(), start: ymd8(m[3], m[4], m[5]), until: m[6] ? ymd8(m[6], m[7], m[8]) : null, count: Number(m[9]) || 0 };
 };
+const to8 = (ds) => ds.replace(/-/g, "");
 const dayDiff = (a, b) => Math.round((startOfDay(a) - startOfDay(b)) / DAY_MS);
 // days: picked weekdays (weekly only); none picked means the start's weekday. fd: the card's first day of the week.
-const everyToday = (ev, days, now, fd = 0) => {
-  const n = dayDiff(now, ev.start);
+// Months repeat on the start's day of the month, skipping months without it (like calendars do).
+const everyOn = (ev, days, day, fd) => {
+  const n = dayDiff(day, ev.start);
   if (n < 0) return false;
   if (ev.unit === "d") return n % ev.n === 0;
+  if (ev.unit === "m") return day.getDate() === ev.start.getDate() && ((day.getFullYear() - ev.start.getFullYear()) * 12 + day.getMonth() - ev.start.getMonth()) % ev.n === 0;
   const wk = (d) => addDays(d, -((d.getDay() - fd + 7) % 7));
-  return (dayDiff(wk(now), wk(ev.start)) / 7) % ev.n === 0 && (days || [ev.start.getDay()]).includes(now.getDay());
+  return (dayDiff(wk(day), wk(ev.start)) / 7) % ev.n === 0 && (days || [ev.start.getDay()]).includes(day.getDay());
 };
-const EVERY = [{ v: "", label: "Every week" }, { v: "2d", label: "Every 2 days" }, { v: "3d", label: "Every 3 days" }, { v: "2w", label: "Every 2 weeks" }, { v: "3w", label: "Every 3 weeks" }, { v: "4w", label: "Every 4 weeks" }];
+const everyToday = (ev, days, now, fd = 0) => {
+  if (!everyOn(ev, days, now, fd) || (ev.until && dayDiff(now, ev.until) > 0)) return false;
+  if (!ev.count) return true;
+  let k = 0; // shortcut: counts day by day from the start; fine for chores, slow only after decades
+  for (let d = startOfDay(ev.start); dayDiff(now, d) >= 0 && k <= ev.count; d = addDays(d, 1)) if (everyOn(ev, days, d, fd)) k++;
+  return k <= ev.count;
+};
+const UNITS = [{ v: "d", label: "day" }, { v: "w", label: "week" }, { v: "m", label: "month" }];
 // Repeat rules (RFC 5545 RRULE) for new events, and a plain-words version for the event details
 const RR_DAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 const REPEATS = [{ v: "", label: "Doesn't repeat" }, { v: "DAILY", label: "Every day" }, { v: "WEEKLY", label: "Every week" }, { v: "WEEKLY2", label: "Every 2 weeks" }, { v: "MONTHLY", label: "Every month" }, { v: "YEARLY", label: "Every year" }];
@@ -111,7 +124,9 @@ const parseDates = (text) => String(text || "").match(/\d{4}-\d{2}-\d{2}/g);
 const everyLabel = (c) => {
   const e = c.every, days = c.days ? dayLabel(c.days) : "";
   if (!e) return days;
-  return `Every ${e.n > 1 ? `${e.n} ${e.unit === "d" ? "days" : "weeks"}` : e.unit === "d" ? "day" : "week"}${e.unit === "w" ? ` · ${days || dayLabel([e.start.getDay()])}` : ""}`;
+  const u = UNITS.find((x) => x.v === e.unit).label;
+  return `Every ${e.n > 1 ? `${e.n} ${u}s` : u}${e.unit === "w" ? ` · ${days || dayLabel([e.start.getDay()])}` : e.unit === "m" ? ` · day ${e.start.getDate()}` : ""}`
+    + (e.until ? ` · until ${e.until.toLocaleDateString([], { month: "short", day: "numeric", ...(e.until.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) })}` : e.count ? ` · ${e.count} times` : "");
 };
 const dateLabel = (dates) => dates.map((d) => parseLocalDate(d).toLocaleDateString([], { month: "short", day: "numeric" })).join(", ");
 
@@ -693,13 +708,22 @@ class SkyFamCard extends HTMLElement {
     const name = f.name.trim();
     if (!name) { this._toast("Give the chore a name"); return false; }
     const summary = (f.emoji.trim() ? f.emoji.trim() + " " : "") + name;
-    // A date makes it a one-off, so chosen days are dropped.
-    // Every n days ignores picked days.
-    const every = /^\d+[dw]$/.test(f.every || "") ? f.every : "";
-    if (every) f.date = ""; // picking a repeat hides the one-off date, so the repeat wins
-    // every n weeks keeps all 7 days; otherwise 7 days is the same as none
-    const days = f.date ? f.date : !every.endsWith("d") && f.days && f.days.length && (f.days.length < 7 || every) ? f.days.map((d) => DAYS[d]).join(",") : "";
-    const description = f.period + (f.stars > 0 ? ` ${f.stars}⭐` : "") + (days ? ` ${days}` : "") + (every ? ` every ${every} ${(f.start || ymd(new Date())).replace(/-/g, "")}` : "");
+    // One day: just the date. Repeating: every 1 day / every 1 week on days with no end keep the plain
+    // short form ("" / "mon,thu"); anything else gets an "every" rule.
+    let rule = "";
+    if (f.kind === "once") {
+      if (!f.date) { this._toast("Pick the day"); return false; }
+      rule = f.date;
+    } else {
+      const n = Math.max(1, parseInt(f.n) || 1), unit = ["d", "w", "m"].includes(f.unit) ? f.unit : "d", start = f.start || ymd(new Date());
+      const end = f.end === "on" ? f.until : f.end === "after" ? Math.max(1, parseInt(f.count) || 0) : "";
+      if (f.end === "on" && (!f.until || f.until < start)) { this._toast("The end date can't be before the start"); return false; }
+      const days = unit === "w" && f.days.length ? f.days : [];
+      // the short form has no start date, so a future start needs the full rule
+      if (n === 1 && !end && unit !== "m" && start <= ymd(new Date())) rule = unit === "d" || days.length === 7 ? "" : (days.length ? days : [parseLocalDate(start).getDay()]).map((d) => DAYS[d]).join(",");
+      else rule = [days.map((d) => DAYS[d]).join(","), `every ${n}${unit} ${to8(start)}`, f.end === "on" ? `until ${to8(f.until)}` : end ? `for ${end}` : ""].filter(Boolean).join(" ");
+    }
+    const description = f.period + (f.stars > 0 ? ` ${f.stars}⭐` : "") + (rule ? ` ${rule}` : "");
     const owners = this._choreOwners(), kids = owners.filter((x) => f.kids.includes(x.name));
     if (!kids.length) { this._toast("Pick who the chore is for"); return false; }
     // Editing keeps the item for its kid if still picked; other picked kids get a copy.
@@ -1255,7 +1279,7 @@ class SkyFamCard extends HTMLElement {
         <div class="row end">${m.uid ? `<button class="btn danger" data-act="reward-del">Delete</button><span class="grow"></span>` : ""}<button class="btn" data-act="rewards-back">Cancel</button><button class="btn primary" data-act="reward-save">Save</button></div>`;
     } else if (m.type === "chore-form") {
       const kids = this._choreOwners();
-      const everies = EVERY.some((o) => o.v === (m.every || "")) ? EVERY : [...EVERY, { v: m.every, label: everyLabel({ every: { n: parseInt(m.every), unit: m.every.slice(-1) } }).split(" · ")[0] }];
+      const radio = (name, v, label, on) => `<label class="whochip" style="--c:var(--accent)"><input type="radio" name="${name}" value="${v}" ${on ? "checked" : ""}><span>${label}</span></label>`;
       inner = `<h2>${m.uid ? "Edit chore" : "New chore"}</h2>
         <div class="row"><input class="in emoji" name="emoji" value="${esc(m.emoji || "")}" placeholder="🙂"><input class="in" name="name" value="${esc(m.name || "")}" placeholder="Chore name, like Feed the dog"></div>
         <div class="emojis">${CHORE_EMOJI.map((e) => `<button data-act="emoji-pick" data-e="${e}">${e}</button>`).join("")}</div>
@@ -1263,13 +1287,21 @@ class SkyFamCard extends HTMLElement {
         <div class="who">${kids.map((k) => `<label class="whochip" style="--c:${k.color}"><input type="checkbox" name="kid" value="${esc(k.name)}" ${m.kids.includes(k.name) ? "checked" : ""}><span>${esc(k.name)}</span></label>`).join("")}</div>
         <div class="lbl">When</div>
         <div class="who">${PERIODS.map((per) => `<label class="whochip" style="--c:var(--accent)"><input type="radio" name="period" value="${per.id}" ${m.period === per.id ? "checked" : ""}><span>${per.icon} ${per.label}</span></label>`).join("")}</div>
-        <div class="lbl">Repeat</div>
-        <div class="row"><select class="in" name="every">${everies.map((o) => `<option value="${o.v}" ${o.v === (m.every || "") ? "selected" : ""}>${o.label}</option>`).join("")}</select>
-          <label class="ev-start row"><span class="star-lbl">starting</span><input class="in" type="date" name="start" value="${esc(m.start || ymd(new Date()))}"></label></div>
-        <div class="ev-days"><div class="lbl">Days <small>(none picked = every day, or the start day if repeating)</small></div>
+        <div class="lbl">Schedule</div>
+        <div class="who">${radio("kind", "repeat", "🔁 Repeats", m.kind !== "once")}${radio("kind", "once", "📅 One day", m.kind === "once")}</div>
+        <div class="ev-rep">
+        <div class="row ev-line"><span>Repeat every</span><input class="in num" type="number" min="1" max="99" name="n" value="${esc(m.n || 1)}">
+          <select class="in" name="unit">${UNITS.map((u) => `<option value="${u.v}" ${u.v === (m.unit || "d") ? "selected" : ""}>${u.label}</option>`).join("")}</select>
+          <span class="ev-from"><span>from</span><input class="in" type="date" name="start" value="${esc(m.start || ymd(new Date()))}"></span></div>
+        <div class="ev-days"><div class="lbl">Repeat on <small>(none picked = the start day)</small></div>
         <div class="who">${[0, 1, 2, 3, 4, 5, 6].map((i) => (i + (Number(this._config.first_day) || 0)) % 7).map((d) => `<label class="whochip" style="--c:var(--accent)"><input type="checkbox" name="day" value="${d}" ${(m.days || []).includes(d) ? "checked" : ""}><span>${dayLabel([d])}</span></label>`).join("")}</div></div>
-        <div class="ev-once"><div class="lbl">Or only on <small>(one-off)</small></div>
-        <div class="row"><input class="in" type="date" name="date" value="${esc(m.date || "")}"><button class="btn" data-act="date-today">Today</button></div></div>
+        <div class="lbl">Ends</div>
+        <div class="ev-ends">
+          <div class="row">${radio("end", "never", "Never", !m.end || m.end === "never")}</div>
+          <div class="row">${radio("end", "on", "On", m.end === "on")}<input class="in ev-until" type="date" name="until" value="${esc(m.until || "")}"></div>
+          <div class="row">${radio("end", "after", "After", m.end === "after")}<span class="ev-count"><input class="in num" type="number" min="1" max="999" name="count" value="${esc(m.count || 10)}"> times</span></div>
+        </div></div>
+        <div class="ev-once"><div class="row"><input class="in" type="date" name="date" value="${esc(m.date || "")}"><button class="btn" data-act="date-today">Today</button></div></div>
         <div class="lbl">Stars earned</div>
         <div class="who">${[0, 1, 2, 3, 4, 5].map((n) => `<label class="whochip" style="--c:#d9a400"><input type="radio" name="stars" value="${n}" ${Number(m.stars) === n ? "checked" : ""}><span>${n ? n + " ⭐" : "None"}</span></label>`).join("")}</div>
         <div class="row end">${m.uid ? `<button class="btn danger" data-act="chore-del">Delete</button><span class="grow"></span>` : ""}<button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="chore-save">Save</button></div>`;
@@ -1450,7 +1482,7 @@ class SkyFamCard extends HTMLElement {
       case "chore-add": {
         const kids = this._people.filter((x) => x.chores).map((x) => x.name);
         const preset = el.dataset.p ? [el.dataset.p] : kids;
-        this._gate(() => this._openModal({ type: "chore-form", kids: preset, period: "anytime", stars: 1, days: [], emoji: "", name: "" }));
+        this._gate(() => this._openModal({ type: "chore-form", kids: preset, period: "anytime", stars: 1, days: [], emoji: "", name: "", n: 1, unit: "d" }));
         break;
       }
       case "chore-open": {
@@ -1459,15 +1491,17 @@ class SkyFamCard extends HTMLElement {
         if (!raw) break;
         const c = this._parseChore(raw);
         const [emoji, name] = splitEmoji(raw.summary);
-        this._openModal({ type: "chore-form", uid: raw.uid, person: p.name, emoji, name, period: c.period, stars: c.stars, days: c.days || [], date: (c.dates || [])[0] || "", kids: [p.name],
-          every: c.every ? c.every.n + c.every.unit : "", start: c.every ? ymd(c.every.start) : "" });
+        const e = c.every;
+        this._openModal({ type: "chore-form", uid: raw.uid, person: p.name, emoji, name, period: c.period, stars: c.stars, days: c.days || [], kids: [p.name],
+          kind: c.dates ? "once" : "repeat", date: (c.dates || [])[0] || "", n: e ? e.n : 1, unit: e ? e.unit : c.days ? "w" : "d", start: e ? ymd(e.start) : "",
+          end: e && e.until ? "on" : e && e.count ? "after" : "never", until: e && e.until ? ymd(e.until) : "", count: e && e.count });
         break;
       }
       case "chore-save": {
         const mod = this.shadowRoot.querySelector(".modal");
         const val = (n) => { const x = mod.querySelector(`[name="${n}"]:checked`) || mod.querySelector(`[name="${n}"]`); return x ? x.value : ""; };
         const f = { uid: this._modal.uid, person: this._modal.person, emoji: val("emoji"), name: val("name"), period: val("period") || "anytime",
-          stars: Number(val("stars")) || 0, date: val("date"), every: val("every"), start: val("start"), days: [...mod.querySelectorAll('[name="day"]:checked')].map((x) => Number(x.value)), kids: [...mod.querySelectorAll('[name="kid"]:checked')].map((x) => x.value) };
+          stars: Number(val("stars")) || 0, date: val("date"), kind: val("kind"), n: val("n"), unit: val("unit"), start: val("start"), end: val("end"), until: val("until"), count: val("count"), days: [...mod.querySelectorAll('[name="day"]:checked')].map((x) => Number(x.value)), kids: [...mod.querySelectorAll('[name="kid"]:checked')].map((x) => x.value) };
         el.disabled = true;
         this._saveChore(f).then((ok) => { if (ok) { this._closeModal(); this._toast(!f.uid ? "Chore added ✓" : f.kids.includes(f.person) ? "Chore updated ✓" : `Chore moved to ${f.kids.join(" and ")} ✓`); } else el.disabled = false; }).catch(() => (el.disabled = false));
         break;
@@ -1758,9 +1792,12 @@ h4 { margin:14px 0 8px; font-size:15px; color:var(--mute); font-weight:800; }
 .modal:has(input[name="allDay"]:checked) .times { display:none; }
 .rr-more { display:none; flex-direction:column; gap:10px; } .modal:has(select[name="repeat"] option:checked:not([value=""])) .rr-more { display:flex; }
 .rr-days { display:none; }
-.ev-start { display:none; align-items:center; gap:8px; } .modal:has(select[name="every"] option:checked:not([value=""])) .ev-start { display:flex; }
-.modal:has(select[name="every"] option:checked[value$="d"]) .ev-days { display:none; }
-.modal:has(select[name="every"] option:checked:not([value=""])) .ev-once { display:none; } .modal:has(select[name="repeat"] option:checked[value^="WEEKLY"]) .rr-days { display:flex; }
+.ev-line { align-items:center; gap:8px; flex-wrap:wrap; font-weight:700; color:var(--mute); } .in.num { width:76px; flex:none; } .ev-line select { flex:none; width:auto; min-width:110px; } .ev-from { display:flex; align-items:center; gap:8px; flex:1; min-width:200px; }
+.ev-once, .ev-days, .ev-until, .ev-count { display:none; }
+.modal:has([name="kind"][value="once"]:checked) .ev-once { display:block; } .modal:has([name="kind"][value="once"]:checked) .ev-rep { display:none; }
+.modal:has(select[name="unit"] option:checked[value="w"]) .ev-days { display:block; }
+.modal:has([name="end"][value="on"]:checked) .ev-until { display:block; } .modal:has([name="end"][value="after"]:checked) .ev-count { display:flex; align-items:center; gap:8px; font-weight:700; color:var(--mute); }
+.ev-ends { display:flex; flex-wrap:wrap; align-items:center; gap:8px; } .ev-ends .row { align-items:center; gap:8px; min-height:48px; } .ev-line span { white-space:nowrap; } .modal:has(select[name="repeat"] option:checked[value^="WEEKLY"]) .rr-days { display:flex; }
 .rr-until { align-items:center; gap:10px; font-weight:700; color:var(--mute); } .rr-until span { white-space:nowrap; }
 textarea.in { resize:vertical; font-weight:500; } .row.wrap { flex-wrap:wrap; }
 .a-whos { display:flex; flex-wrap:wrap; gap:4px; justify-content:flex-end; } p.a-whos { justify-content:flex-start; }
