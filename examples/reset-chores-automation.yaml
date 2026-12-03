@@ -15,7 +15,7 @@ actions:
       for_each:
         - todo.mia_chore_chart
         - todo.leo_chore_chart
-        - todo.skyfam_up_for_grabs
+        # - todo.skyfam_up_for_grabs   # uncomment if you use an up-for-grabs list
       sequence:
         - variables:
             chart: "{{ repeat.item }}"
