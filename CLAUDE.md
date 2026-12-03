@@ -12,4 +12,4 @@ Skip step 2 only for docs-only or CHANGELOG-only commits.
 
 ## Releases
 
-Work on `dev`. Ship betas as `vX.Y.Z-beta.N` HACS pre-releases (bump `SKYFAM_VERSION` at the top of the card). A full release goes to `main` only after the user approves it; CHANGELOG notes are added then.
+Work on `dev`. Ship betas as `vX.Y.Z-beta.N` HACS pre-releases (`SKYFAM_VERSION` at the top of the card). Bump the version only for the first change after the previous one was pushed: unpushed commits keep the same version. A full release goes to `main` only after the user approves it; CHANGELOG notes are added then.

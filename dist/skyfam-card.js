@@ -854,6 +854,7 @@ class SkyFamCard extends HTMLElement {
     const keep = act && act.dataset && act.dataset.keep ? { k: act.dataset.keep, v: act.value, s: act.selectionStart } : null;
     const body = root.querySelector(".body");
     const scroll = body ? body.scrollTop : 0;
+    const inner = [...root.querySelectorAll(".chores .side > *")].map((e) => e.scrollTop); // the stacked cards scroll on their own
 
     root.querySelector(".rail").innerHTML = this._tabs().map((n) =>
       `<button class="nav ${this._view === n.id ? "on" : ""}" data-act="view" data-v="${n.id}">${this._icon(n)}<span>${n.label}</span></button>`).join("");
@@ -864,7 +865,7 @@ class SkyFamCard extends HTMLElement {
     } catch (e) { console.error(e); html = `<div class="empty">Something went wrong: ${esc(e.message)}</div>`; }
     body.innerHTML = html;
     body.className = `body v-${this._view}`;
-    if (this._prevView === this._view) body.scrollTop = scroll;
+    if (this._prevView === this._view) { body.scrollTop = scroll; root.querySelectorAll(".chores .side > *").forEach((e, i) => (e.scrollTop = inner[i] || 0)); }
     this._prevView = this._view;
     root.querySelector(".fab").style.display = ["today", "planner", "week", "month"].includes(this._view) ? "" : "none";
     this._applyTheme();
@@ -1709,6 +1710,8 @@ h4 { margin:14px 0 8px; font-size:15px; color:var(--mute); font-weight:800; }
 .chores { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:18px; }
 .kid { background:color-mix(in srgb, var(--c) 9%, var(--card)); }
 .chores .side { display:flex; flex-direction:column; gap:18px; min-width:0; }
+.chores .side > * { flex:1 1 0; min-height:220px; overflow-y:auto; } /* equal halves of the column; a long list scrolls inside its card */
+.chores.editing .side > * { flex:none; overflow:visible; } /* full height while editing, so drag-to-reorder reaches every row */
 .kid-head { display:flex; align-items:center; gap:14px; } .kh-txt { flex:1; } .kh-txt b { font-size:24px; display:block; } .kh-txt span { color:var(--mute); font-weight:700; }
 .kid-head .ringw { width:68px; height:68px; }
 .bank { display:flex; flex-direction:column; align-items:center; background:var(--card); border-radius:18px; padding:8px 14px; font-size:22px; font-weight:900; color:#b88400; } .bank small { font-size:12px; color:var(--mute); }
@@ -1850,7 +1853,7 @@ textarea.in { resize:vertical; font-weight:500; } .row.wrap { flex-wrap:wrap; }
 @media (max-width: 900px) { .wx-days { display:none; } }
 @media (max-width: 1100px) { .v-today { grid-template-columns:1fr 1fr; } .v-today .sched { grid-row: span 2; } }
 @media (min-width: 761px) { .phoneonly { display:none; } }
-@media (max-width: 760px) { .nophone { display:none; } }
+@media (max-width: 760px) { .nophone { display:none; } .chores .side > * { flex:none; min-height:0; overflow:visible; } } /* phones: one column, so no scroll box inside the page's scroll */
 @media (max-width: 760px) {
   .app { grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) auto; }
   .rail { order:2; flex-direction:row; justify-content:space-around; padding:6px 4px calc(6px + env(safe-area-inset-bottom)); border-right:0; border-top:1px solid var(--line); }
