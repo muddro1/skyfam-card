@@ -32,6 +32,21 @@ const NAV = [
   { id: "lists", label: "Lists", mdi: "mdi:format-list-checks", emoji: "📝" },
   { id: "challenges", label: "Challenges", mdi: "mdi:trophy", emoji: "🏆" },
 ];
+function customTabs(config) {
+  const tabs = config.custom_tabs === undefined ? [] : config.custom_tabs;
+  if (!Array.isArray(tabs)) throw new Error("skyfam-card: custom_tabs must be a list");
+  const ids = new Set(NAV.map((n) => n.id));
+  return tabs.map((tab, i) => {
+    const where = `skyfam-card: custom_tabs[${i}]`;
+    if (!tab || typeof tab.id !== "string" || !/^[a-z][a-z0-9_-]*$/.test(tab.id)) throw new Error(`${where} needs a lowercase tab ID`);
+    if (ids.has(tab.id)) throw new Error(`${where} uses a reserved or duplicate ID: ${tab.id}`);
+    if (typeof tab.label !== "string" || !tab.label.trim()) throw new Error(`${where} needs a label`);
+    if (tab.icon !== undefined && (typeof tab.icon !== "string" || !/^mdi:[a-z0-9-]+$/.test(tab.icon))) throw new Error(`${where} needs an mdi: icon`);
+    if (!tab.card || typeof tab.card.type !== "string" || !tab.card.type.trim()) throw new Error(`${where} needs a card with a type`);
+    ids.add(tab.id);
+    return { id: tab.id, label: tab.label.trim(), mdi: tab.icon || "mdi:view-dashboard-outline", emoji: "▦", cardKey: JSON.stringify(tab.card) };
+  });
+}
 const CHALLENGE_EMOJI = ["🛏️", "🌙", "🪥", "🥦", "📚", "🚽", "🧘", "🎹", "🏃", "🤫", "🙏", "💧"];
 // The sticker a day gets: picked from the date, so every screen shows the same one.
 const STICKERS = ["⭐", "🌟", "🦄", "🚀", "🐶", "🦖", "🌈", "🍭", "🐱", "⚽", "🎈", "🐠", "🦋", "🍩", "🐼", "🏎️"];
@@ -115,6 +130,7 @@ class SkyFamCard extends HTMLElement {
   /* ---------- config ---------- */
   setConfig(config) {
     if (!config || !Array.isArray(config.people)) throw new Error("skyfam-card: 'people' list is required");
+    this._customTabs = customTabs(config);
     const norm = (c, i, shared) => {
       const o = typeof c === "string" ? { entity: c } : { ...c };
       o.calendars = o.calendars || (o.entity ? [o.entity] : []);
@@ -140,7 +156,7 @@ class SkyFamCard extends HTMLElement {
     this._calOwners = {};
     [...this._people, ...this._shared].forEach((o) => o.calendars.forEach((c) => (this._calOwners[c] = o)));
     const home = this._home();
-    if (home !== this._prevDefault) this._view = home;
+    if (home !== this._prevDefault || !this._tabs().some((n) => n.id === this._view)) this._view = home;
     this._prevDefault = home;
     this._scrollNow = this._view === "planner";
     // live reconfigure (the visual editor calls setConfig on every change)
@@ -190,6 +206,7 @@ class SkyFamCard extends HTMLElement {
     this._hass = hass;
     if (!this._built) this._build();
     this._applyTheme();
+    if (this._embedded?.element) this._embedded.element.hass = hass;
     if (first || !this._subscribed) this._subscribe();
     const sig = this._stateSig();
     if (sig !== this._sig) {
@@ -223,11 +240,16 @@ class SkyFamCard extends HTMLElement {
     window.addEventListener("resize", this._onResize);
     setTimeout(this._onResize, 50); setTimeout(this._onResize, 800);
     if (this._hass && !this._subscribed) this._subscribe();
+    if (this._built && this._customTabs.some((n) => n.id === this._view)) this._render();
   }
   disconnectedCallback() {
     clearInterval(this._tick);
     window.removeEventListener("resize", this._onResize);
     this._teardown();
+    if (this._embedded) {
+      this._embedded = null;
+      this.shadowRoot.querySelector(".body").replaceChildren();
+    }
   }
 
   _stateSig() {
@@ -772,11 +794,12 @@ class SkyFamCard extends HTMLElement {
     }
   }
 
-  // Tabs in the order of config tabs (unlisted ones hidden); all of NAV when tabs isn't set.
+  // Tabs in config order, or all available tabs when no configured IDs match.
   _tabs() {
     const ids = Array.isArray(this._config.tabs) ? this._config.tabs : [];
     // the Challenges tab needs its list, so it stays hidden until one is set up
     const nav = NAV.filter((n) => n.id !== "challenges" || this._config.challenges_list);
+    nav.push(...this._customTabs);
     const tabs = ids.map((id) => nav.find((n) => n.id === id)).filter(Boolean);
     return tabs.length ? tabs : nav;
   }
@@ -788,6 +811,30 @@ class SkyFamCard extends HTMLElement {
   }
   _timeStr(d) { return esc(d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })).replace(/\s?([AP]M)/i, "<small>$1</small>"); }
 
+  async _renderCustomTab(body, tab) {
+    if (this._embedded?.id === tab.id && this._embedded.cardKey === tab.cardKey) return;
+    const embedded = { id: tab.id, cardKey: tab.cardKey };
+    this._embedded = embedded;
+    const status = document.createElement("div");
+    status.className = "empty";
+    status.setAttribute("role", "status");
+    status.textContent = "Loading card…";
+    body.replaceChildren(status);
+    try {
+      const helpers = await window.loadCardHelpers?.();
+      if (this._embedded !== embedded) return;
+      if (!helpers?.createCardElement) throw new Error("Home Assistant card helpers are unavailable");
+      const element = await helpers.createCardElement(JSON.parse(tab.cardKey));
+      if (this._embedded !== embedded) return;
+      element.hass = this._hass;
+      embedded.element = element;
+      body.replaceChildren(element);
+    } catch (err) {
+      if (this._embedded !== embedded) return;
+      status.textContent = `Could not load ${tab.label}: ${err.message || err}`;
+    }
+  }
+
   _render() {
     if (!this._built || !this._hass) return;
     if (this._drag) { this._dirty = true; return; } // re-rendering mid-drag would drop the dragged row
@@ -798,15 +845,22 @@ class SkyFamCard extends HTMLElement {
     const body = root.querySelector(".body");
     const scroll = body ? body.scrollTop : 0;
 
-    root.querySelector(".rail").innerHTML = this._tabs().map((n) =>
-      `<button class="nav ${this._view === n.id ? "on" : ""}" data-act="view" data-v="${n.id}">${this._icon(n)}<span>${n.label}</span></button>`).join("");
+    const rail = root.querySelector(".rail");
+    const railScroll = [rail.scrollLeft, rail.scrollTop];
+    rail.innerHTML = this._tabs().map((n) =>
+      `<button class="nav ${this._view === n.id ? "on" : ""}" ${this._view === n.id ? 'aria-current="true"' : ""} data-act="view" data-v="${n.id}">${this._icon(n)}<span>${esc(n.label)}</span></button>`).join("");
+    rail.scrollTo(...railScroll);
     root.querySelector(".top").innerHTML = this._renderTop();
-    let html = "";
-    try {
-      html = this[`_view_${this._view}`] ? this[`_view_${this._view}`]() : "";
-    } catch (e) { console.error(e); html = `<div class="empty">Something went wrong: ${esc(e.message)}</div>`; }
-    body.innerHTML = html;
-    body.className = `body v-${this._view}`;
+    const custom = this._customTabs.find((n) => n.id === this._view);
+    body.className = custom ? "body custom-tab" : `body v-${this._view}`;
+    if (custom) {
+      this._renderCustomTab(body, custom);
+    } else {
+      this._embedded = null;
+      try {
+        body.innerHTML = this[`_view_${this._view}`] ? this[`_view_${this._view}`]() : "";
+      } catch (e) { console.error(e); body.innerHTML = `<div class="empty">Something went wrong: ${esc(e.message)}</div>`; }
+    }
     if (this._prevView === this._view) body.scrollTop = scroll;
     this._prevView = this._view;
     root.querySelector(".fab").style.display = ["today", "planner", "week", "month"].includes(this._view) ? "" : "none";
@@ -1245,7 +1299,9 @@ class SkyFamCard extends HTMLElement {
   /* ---------- events ---------- */
   _onClick(ev) {
     this._lastTouch = Date.now();
-    const el = ev.composedPath().find((n) => n.dataset && n.dataset.act);
+    const path = ev.composedPath();
+    if (this._embedded?.element && path.includes(this._embedded.element)) return;
+    const el = path.find((n) => n.dataset && n.dataset.act);
     if (!el) return;
     const a = el.dataset.act;
     const all = () => this._eventsFor(...this._range()) || [];
@@ -1548,8 +1604,8 @@ button { font:inherit; color:inherit; background:none; border:0; cursor:pointer;
 .app.dark .btn.danger { background:#4a2422; color:#ffb4ab; }
 .app.dark .stars, .app.dark .bank, .app.dark .cs, .app.dark .rc, .app.dark .star-lbl { color:#f2c14e; }
 .app.dark .chore.done .chk, .app.dark .todo.done .chk { color:#141413; }
-.rail { display:flex; flex-direction:column; gap:6px; padding:18px 10px; background:var(--card); border-right:1px solid var(--line); }
-.nav { display:flex; flex-direction:column; align-items:center; gap:4px; padding:12px 4px; border-radius:18px; color:var(--mute); font-size:12px; font-weight:700; }
+.rail { display:flex; flex-direction:column; gap:6px; padding:18px 10px; background:var(--card); border-right:1px solid var(--line); overflow:auto; }
+.nav { display:flex; flex:none; flex-direction:column; align-items:center; gap:4px; padding:12px 4px; border-radius:18px; color:var(--mute); font-size:12px; font-weight:700; text-align:center; overflow-wrap:anywhere; }
 .nav ha-icon { --mdc-icon-size:28px; } .nav .emo { font-size:24px; }
 .nav.on { background:color-mix(in srgb, var(--accent) 14%, transparent); color:var(--accent); }
 .main { display:flex; flex-direction:column; min-width:0; min-height:0; }
@@ -1571,6 +1627,23 @@ button { font:inherit; color:inherit; background:none; border:0; cursor:pointer;
 .av.pic { background-color:var(--c); background-size:cover; background-position:center; box-shadow:0 0 0 2px var(--c); }
 .dot.home { background:#3cb371; } .dot.away { background:#c9c2b8; }
 .body { flex:1; min-height:0; overflow:auto; padding:6px 22px 96px; }
+.custom-tab {
+  --primary-background-color:var(--bg);
+  --card-background-color:var(--card);
+  --ha-card-background:var(--card);
+  --ha-card-border-color:var(--line);
+  --ha-card-border-radius:var(--r);
+  --primary-text-color:var(--ink);
+  --secondary-text-color:var(--mute);
+  --primary-color:var(--accent);
+  --accent-color:var(--accent);
+  --ha-color-surface-default:var(--card);
+  --ha-color-text-primary:var(--ink);
+  --ha-color-text-secondary:var(--mute);
+  --ha-color-border-neutral-quiet:var(--line);
+  color-scheme:light;
+}
+.app.dark .custom-tab { color-scheme:dark; }
 .card { background:var(--card); border-radius:var(--r); padding:18px; box-shadow:0 1px 4px rgba(60,40,10,.06); }
 h2 { font-size:22px; margin:0 0 12px; font-weight:900; } h3 { font-size:14px; text-transform:uppercase; letter-spacing:.08em; color:var(--mute); margin:16px 0 8px; } h3:first-of-type { margin-top:0; }
 h4 { margin:14px 0 8px; font-size:15px; color:var(--mute); font-weight:800; }
@@ -1767,7 +1840,7 @@ textarea.in { resize:vertical; font-weight:500; } .row.wrap { flex-wrap:wrap; }
 @media (max-width: 760px) { .nophone { display:none; } }
 @media (max-width: 760px) {
   .app { grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) auto; }
-  .rail { order:2; flex-direction:row; justify-content:space-around; padding:6px 4px calc(6px + env(safe-area-inset-bottom)); border-right:0; border-top:1px solid var(--line); }
+  .rail { order:2; flex-direction:row; justify-content:safe space-around; padding:6px 4px calc(6px + env(safe-area-inset-bottom)); border-right:0; border-top:1px solid var(--line); }
   .nav { padding:6px 8px; font-size:11px; }
   .title { display:none; } .wx-days { display:none; }
   .top { padding:12px 14px 6px; gap:12px; } .clock { font-size:32px; } .chips { margin-left:0; width:100%; overflow-x:auto; flex-wrap:nowrap; }
@@ -1826,17 +1899,17 @@ const ED_HELP = {
 };
 
 const ED_SCHEMA = {
-  general: [
+  general: (tabOptions) => [
     { name: "title", selector: { text: {} } },
     { name: "weather_entity", selector: edEnt("weather") },
     { type: "grid", name: "", schema: [
-      { name: "default_view", selector: edSelect(NAV.map((n) => ({ value: n.id, label: n.label }))) },
+      { name: "default_view", selector: edSelect(tabOptions) },
       { name: "theme", selector: edSelect(THEMES.map((t) => ({ value: t.id, label: `${t.icon} ${t.label}` }))) },
       { name: "first_day", selector: edSelect([{ value: "0", label: "Sunday" }, { value: "1", label: "Monday" }]) },
       { name: "idle_return_minutes", selector: edNum(0, 240, "min") },
     ] },
     { name: "hide_pictures", selector: { boolean: {} } },
-    { name: "tabs", selector: { select: { multiple: true, reorder: true, options: NAV.map((n) => ({ value: n.id, label: n.label })) } } },
+    { name: "tabs", selector: { select: { multiple: true, reorder: true, options: tabOptions } } },
     { type: "grid", name: "", schema: [
       { name: "today_past_events", selector: edSelect([{ value: "dim", label: "Greyed out" }, { value: "hide", label: "Hidden" }]) },
       { name: "event_weather", selector: { boolean: {} } },
@@ -1890,7 +1963,7 @@ const ED_SCHEMA = {
   advanced: [{ name: "height_offset", selector: edNum(0, 400, "px") }],
 };
 
-const ED_ORDER = ["type", "title", "weather_entity", "default_view", "theme", "first_day", "idle_return_minutes", "hide_pictures", "tabs", "today_past_events", "event_weather", "header_buttons", "people", "shared", "lists",
+const ED_ORDER = ["type", "title", "weather_entity", "default_view", "theme", "first_day", "idle_return_minutes", "hide_pictures", "tabs", "custom_tabs", "today_past_events", "event_weather", "header_buttons", "people", "shared", "lists",
   "rewards_list", "rewards_owed_list", "challenges_list", "rewards", "demerits", "parent_pin", "planner_start_hour", "planner_end_hour", "planner_hour_height", "planner_shared_name", "height_offset", "today_list_items"];
 const ED_ITEM_ORDER = ["name", "initials", "color", "calendars", "add_calendar", "person", "picture", "chores", "stars", "prefix_titles", "read_only", "entity", "today"];
 
@@ -2028,6 +2101,7 @@ class SkyFamCardEditor extends HTMLElement {
 
   setConfig(config) {
     const c = JSON.parse(JSON.stringify(config || {}));
+    this._customTabs = customTabs(c);
     const item = (x) => {
       const o = typeof x === "string" ? { entity: x } : { ...x };
       if (o.entity && !o.calendars) { o.calendars = [o.entity]; delete o.entity; }
@@ -2082,14 +2156,16 @@ class SkyFamCardEditor extends HTMLElement {
     this._forms.push({ el, getData });
   }
 
-  _structSig() {
+  _structSig(tabOptions) {
     const c = this._config;
-    return [c.people.length, c.shared.length, c.lists.length].join("|");
+    return JSON.stringify([c.people.length, c.shared.length, c.lists.length, tabOptions]);
   }
 
   _render() {
     if (!this._config) return;
-    const sig = this._structSig();
+    const tabOptions = [...NAV, ...this._customTabs].map((n) => ({ value: n.id, label: n.label }));
+    const defaultTabs = tabOptions.map((n) => n.value);
+    const sig = this._structSig(tabOptions);
     if (sig === this._sig) { this._refresh(); return; }
     this._sig = sig;
     this._forms = [];
@@ -2116,9 +2192,9 @@ class SkyFamCardEditor extends HTMLElement {
     const slot = (k) => root.querySelector(`[data-slot="${k}"]`);
     const set = (val) => { Object.assign(this._config, val); };
 
-    this._form(slot("general"), ED_SCHEMA.general,
+    this._form(slot("general"), ED_SCHEMA.general(tabOptions),
       () => (c = this._config, { title: c.title, weather_entity: c.weather_entity, default_view: c.default_view || "today", theme: c.theme || "light", first_day: String(c.first_day ?? 0), idle_return_minutes: c.idle_return_minutes ?? 3, hide_pictures: !!c.hide_pictures,
-        tabs: c.tabs && c.tabs.length ? c.tabs : NAV.map((n) => n.id), today_past_events: c.today_past_events || "dim", event_weather: !!c.event_weather, header_buttons: c.header_buttons || [] }),
+        tabs: c.tabs && c.tabs.length ? c.tabs : defaultTabs, today_past_events: c.today_past_events || "dim", event_weather: !!c.event_weather, header_buttons: c.header_buttons || [] }),
       (v) => {
         set({ ...v, first_day: Number(v.first_day) || 0 });
         if (this._config.default_view === "today") delete this._config.default_view;
@@ -2126,7 +2202,7 @@ class SkyFamCardEditor extends HTMLElement {
         if (!this._config.first_day) delete this._config.first_day;
         if (this._config.today_past_events === "dim") delete this._config.today_past_events;
         if (!(this._config.header_buttons || []).length) delete this._config.header_buttons;
-        if (!this._config.tabs || !this._config.tabs.length || this._config.tabs.join() === NAV.map((n) => n.id).join()) delete this._config.tabs;
+        if (!this._config.tabs || !this._config.tabs.length || this._config.tabs.join() === defaultTabs.join()) delete this._config.tabs;
       });
     this._form(slot("chores"), ED_SCHEMA.chores, () => (c = this._config, { rewards_list: c.rewards_list, rewards_owed_list: c.rewards_owed_list, challenges_list: c.challenges_list, demerits: c.demerits || [], parent_pin: c.parent_pin == null ? "" : String(c.parent_pin) }),
       (v) => { set(v); if (!(this._config.demerits || []).length) delete this._config.demerits; });

@@ -155,7 +155,8 @@ rewards_owed_list: todo.skyfam_rewards_owed
 | `today_past_events` | `dim` | `dim` greys out today's events once they end; `hide` removes them. |
 | `event_weather` | `false` | Show the forecast (icon and temperature) on each event on Today. Uses the weather entity's hourly forecast near the event's start, or the day's forecast for all-day events and when there's no hourly one. |
 | `header_buttons` | none | Your own shortcut buttons next to the theme button, as `name`, `icon` (an emoji or `mdi:` icon) and either a `url` or a `tap_action`. A `url` opens when tapped, so it can be a web page or an app link, e.g. `ks://camera` opens [Kiosk Satellite](https://kiosksatellite.com/docs/dashboard-links/)'s camera view (`ks://camera/front-door` for a named view). A `tap_action` is a normal Home Assistant action, e.g. a [browser_mod](https://github.com/thomasloven/hass-browser_mod) popup. `show_on: not_phone` or `show_on: phone` shows the button only on bigger screens or only on phones. |
-| `default_view` | `today` | `today`, `planner`, `week`, `month`, `chores` or `lists`. |
+| `custom_tabs` | none | Sidebar tabs that display Home Assistant cards inside SkyFam. Add these in the YAML editor. |
+| `default_view` | `today` | A built-in or custom tab ID. |
 | `planner_start_hour` | `6` | First hour shown in Planner. |
 | `planner_end_hour` | `22` | Last hour shown in Planner. |
 | `planner_hour_height` | `64` | Pixels per hour in Planner. |
@@ -166,6 +167,37 @@ rewards_owed_list: todo.skyfam_rewards_owed
 | `parent_pin` | none | Asks for this PIN before editing chores or rewards. Unlocks for 5 minutes. A soft lock for kids, not real security: anyone who can edit the dashboard can read it. |
 | `theme` | `light` | Starting theme: `light`, `dark`, `auto` (follows Home Assistant) or `sun` (dark after sunset). The header button overrides it per device. |
 | `height_offset` | auto | Pixels to subtract from the screen height. The card measures this itself; set it only if it sizes wrong. |
+
+### Custom sidebar tabs
+
+Add `custom_tabs` to the SkyFam card's YAML. Each entry has a unique `id`, a `label`, an optional `mdi:` icon, and a Home Assistant `card` configuration. IDs start with a lowercase letter and can contain lowercase letters, numbers, hyphens, and underscores. Built-in tab IDs are reserved.
+
+```yaml
+type: custom:skyfam-card
+people: []
+default_view: week
+tabs: [today, planner, week, month, chores, lists, cameras, home]
+custom_tabs:
+  - id: cameras
+    label: Cameras
+    icon: mdi:cctv
+    card:
+      type: picture-entity
+      entity: camera.front_door
+      camera_view: live
+  - id: home
+    label: Home
+    icon: mdi:home-lightbulb
+    card:
+      type: vertical-stack
+      cards:
+        - type: tile
+          entity: light.living_room
+```
+
+Omit `tabs` to append custom tabs after the available built-in tabs. Once defined in YAML, custom tabs appear in the visual editor's tab order and start view selectors.
+
+SkyFam keeps its sidebar visible and mounts the card while its tab is selected. To show several cards, use a stack or grid. Cards that use Home Assistant's theme variables can pick up SkyFam's background, text colors, and accent color. Custom cards with their own styles may look different.
 
 ### How chores and rewards are stored
 
