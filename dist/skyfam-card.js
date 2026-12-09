@@ -3,7 +3,7 @@
  *   calendar.*  (events via REST), todo.* (subscribe), counter.* (stars), weather.*, person.*
  * One file, no build step.
  */
-const SKYFAM_VERSION = "0.14.0-beta.5";
+const SKYFAM_VERSION = "0.14.0-beta.6";
 
 const DAY_MS = 86400000;
 const pad = (n) => String(n).padStart(2, "0");
@@ -442,7 +442,8 @@ class SkyFamCard extends HTMLElement {
   async _grabChore(kid, uid) {
     const pool = this._config.grabs_list;
     const raw = (this._todos[pool] || []).find((i) => i.uid === uid);
-    if (!raw || raw.status === "completed" || !kid.chores) return;
+    if (!raw || !kid.chores) return;
+    if (raw.status === "completed") return this._toast(`${raw.summary} was just taken`);
     // taken before the first await so a second tap can't grab it too; the pool is ticked before the kid's
     // copy is added, and reopened if the add fails.
     // shortcut: best effort. Two tablets tapping in the same instant, a lost reply to the add, or a failed reopen
@@ -470,14 +471,16 @@ class SkyFamCard extends HTMLElement {
 
   // Undoes a grab: takes the copy off the kid's chart, then reopens the chore in the pool. No PIN, like grabbing.
   // shortcut: a failed reopen leaves it taken with no copy (tap again to reopen); two tablets un-grabbing at once,
-  // or a pool chore renamed after the grab, can still go wrong until the nightly reset.
-  async _ungrabChore(uid) {
+  // or a pool chore renamed or given other stars or time of day after the grab, can still go wrong until the nightly reset.
+  // was: the copy's uid when the question opened; if another tablet changed hands since, stop.
+  async _ungrabChore(uid, was) {
     const pool = this._config.grabs_list;
     const raw = (this._todos[pool] || []).find((i) => i.uid === uid);
     if (!raw || raw.status !== "completed") return;
     const g = this._grabCopy(raw);
     // ticked on another screen while the confirm was open: its stars are paid, keep it
-    if (g && g.copy.status === "completed") return this._toast(`${g.kid.name} already did ${raw.summary}`);
+    if (g && g.copy.status === "completed") return this._toast(`${g.kid.name} already did ${raw.summary}. Untick it on ${g.kid.name}'s chart first`);
+    if (was !== undefined && (g ? g.copy.uid : null) !== was) return this._toast(`${raw.summary} just changed. Have another look`);
     if (g) await this._svc("todo", "remove_item", { item: g.copy.uid }, { entity_id: g.kid.chores });
     await this._svc("todo", "update_item", { item: uid, status: "needs_action" }, { entity_id: pool });
     this._toast(`${raw.summary} is up for grabs again`);
@@ -1497,9 +1500,9 @@ class SkyFamCard extends HTMLElement {
         if (!raw) break;
         if (raw.status !== "completed") { this._openModal({ type: "grab", uid: raw.uid, name: raw.summary }); break; }
         const g = this._grabCopy(raw);
-        // a done copy already earned its stars; untick it on the kid's chart first
-        if (g && g.copy.status === "completed") { this._toast(`${g.kid.name} already did ${raw.summary}. Untick it on ${g.kid.name}'s chart first`); break; }
-        this._openModal({ type: "confirm", text: `Put “${raw.summary}” back up for grabs?${g ? ` It comes off ${g.kid.name}'s chart.` : ""}`, onYes: () => this._ungrabChore(raw.uid) });
+        // a done copy already earned its stars: _ungrabChore just says so, no question needed
+        if (g && g.copy.status === "completed") { this._ungrabChore(raw.uid).catch(() => {}); break; }
+        this._openModal({ type: "confirm", text: `Put “${raw.summary}” back up for grabs?${g ? ` It comes off ${g.kid.name}'s chart.` : ""}`, onYes: () => this._ungrabChore(raw.uid, g ? g.copy.uid : null) });
         break;
       }
       case "grab-kid": {

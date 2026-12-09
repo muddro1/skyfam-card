@@ -86,10 +86,33 @@ const srv = http.createServer((q, r) => { const p = path.join(root, decodeURICom
   await leoWalk().click(); await pg.waitForTimeout(300);
   await pool.locator(".chore:has-text('Walk the dog')").click(); await pg.waitForTimeout(200);
   ok((await modal().innerText()).includes("off Leo's chart"), "tapping a taken chore offers to put it back");
+  // another tablet ticks Leo's copy while the question is open: Yes must keep it
+  const tickLeo = (status) => pg.evaluate((status) => { const k = window.card, i = k._todos["todo.leo_chores"].find((x) => x.summary === "🐶 Walk the dog"); return k._hass.callService("todo", "update_item", { item: i.uid, status }, { entity_id: "todo.leo_chores" }); }, status);
+  await tickLeo("completed"); await pg.waitForTimeout(200);
   await modal().locator("[data-act=confirm-yes]").click(); await pg.waitForTimeout(400);
-  ok(svc("remove_item").some((x) => x.target.entity_id === "todo.leo_chores"), "Leo's copy is removed");
+  ok(!svc("remove_item").some((x) => x.target.entity_id === "todo.leo_chores") && (await leoWalk().count()) === 1 && (await c().locator(".toast").innerText()).includes("already did"), "a copy ticked while the question was open is kept");
+  await tickLeo("needs_action"); await pg.waitForTimeout(200);
+  // another tablet hands it from Leo to Mia while the question is open: Yes must not remove Mia's copy
+  await pool.locator(".chore:has-text('Walk the dog')").click(); await pg.waitForTimeout(200);
+  await pg.evaluate(async () => { const k = window.card, h = k._hass, i = k._todos["todo.leo_chores"].find((x) => x.summary === "🐶 Walk the dog");
+    await h.callService("todo", "remove_item", { item: i.uid }, { entity_id: "todo.leo_chores" });
+    await h.callService("todo", "add_item", { item: i.summary, description: i.description }, { entity_id: "todo.mia_chores" }); });
+  await pg.waitForTimeout(200);
+  await modal().locator("[data-act=confirm-yes]").click(); await pg.waitForTimeout(400);
+  ok(!svc("remove_item").some((x) => x.target.entity_id === "todo.mia_chores") && (await c().locator(".toast").innerText()).includes("just changed"), "a copy that changed hands while the question was open is kept");
+  await pool.locator(".chore:has-text('Walk the dog')").click(); await pg.waitForTimeout(200);
+  ok((await modal().innerText()).includes("off Mia's chart"), "asking again names the new kid");
+  await modal().locator("[data-act=confirm-yes]").click(); await pg.waitForTimeout(400);
+  ok(svc("remove_item").some((x) => x.target.entity_id === "todo.mia_chores"), "Mia's copy is removed");
   ok(svc("update_item").filter((x) => x.data.item === "g1").pop().data.status === "needs_action", "pool chore reopened");
-  ok((await leoWalk().count()) === 0 && !(await pool.locator(".chore:has-text('Walk the dog')").getAttribute("class")).includes("done"), "back in the pool, gone from Leo");
+  ok((await c().locator(".kid:has-text('Leo') .chore:has-text('Walk the dog'), .kid:has-text('Mia') .chore:has-text('Walk the dog')").count()) === 0 && !(await pool.locator(".chore:has-text('Walk the dog')").getAttribute("class")).includes("done"), "back in the pool, on no kid's chart");
+  // another tablet takes it while "Who's doing" is open: picking a kid says so and adds nothing
+  const addsBefore = svc("add_item").length;
+  await pool.locator(".chore:has-text('Walk the dog')").click(); await pg.waitForTimeout(200);
+  await pg.evaluate(() => window.card._hass.callService("todo", "update_item", { item: "g1", status: "completed" }, { entity_id: "todo.skyfam_grabs" }));
+  await pg.waitForTimeout(200);
+  await modal().locator("[data-act=grab-kid][data-p=Leo]").click(); await pg.waitForTimeout(300);
+  ok(svc("add_item").length === addsBefore && (await c().locator(".toast").innerText()).includes("was just taken"), "a chore taken on another tablet while picking says so");
   await pool.locator(".chore:has-text('Sweep the porch')").click(); await pg.waitForTimeout(200);
   ok(!(await modal().innerText()).includes("chart"), "a taken chore with no copy just reopens");
   await modal().locator("[data-act=close]").click(); await pg.waitForTimeout(200);
