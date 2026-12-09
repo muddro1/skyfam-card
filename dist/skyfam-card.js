@@ -3,7 +3,7 @@
  *   calendar.*  (events via REST), todo.* (subscribe), counter.* (stars), weather.*, person.*
  * One file, no build step.
  */
-const SKYFAM_VERSION = "0.14.0-beta.4";
+const SKYFAM_VERSION = "0.14.0-beta.5";
 
 const DAY_MS = 86400000;
 const pad = (n) => String(n).padStart(2, "0");
@@ -439,12 +439,10 @@ class SkyFamCard extends HTMLElement {
 
   // Puts a pool chore on a kid's chart for today only (a dated one-off, so the overnight reset removes it)
   // and ticks it off in the pool; the same reset reopens it there.
-  // shortcut: deleting the kid's copy doesn't put it back in the pool until the overnight reset; add an un-claim if families ask.
   async _grabChore(kid, uid) {
     const pool = this._config.grabs_list;
     const raw = (this._todos[pool] || []).find((i) => i.uid === uid);
     if (!raw || raw.status === "completed" || !kid.chores) return;
-    const c = this._parseChore(raw);
     // taken before the first await so a second tap can't grab it too; the pool is ticked before the kid's
     // copy is added, and reopened if the add fails.
     // shortcut: best effort. Two tablets tapping in the same instant, a lost reply to the add, or a failed reopen
@@ -453,10 +451,36 @@ class SkyFamCard extends HTMLElement {
     this._render();
     try {
       await this._svc("todo", "update_item", { item: uid, status: "completed" }, { entity_id: pool });
-      try { await this._svc("todo", "add_item", { item: raw.summary, description: `${c.period}${c.stars ? ` ${c.stars}⭐` : ""} ${ymd(new Date())}` }, { entity_id: kid.chores }); }
+      try { await this._svc("todo", "add_item", { item: raw.summary, description: this._grabDesc(raw) }, { entity_id: kid.chores }); }
       catch (e) { await this._hass.callService("todo", "update_item", { item: uid, status: "needs_action" }, { entity_id: pool }).catch(() => this._toast(`${raw.summary} is stuck as taken until tonight`)); throw e; }
     } catch (e) { raw.status = "needs_action"; this._render(); throw e; }
     this._toast(`${raw.summary} is ${kid.name}'s today ✓`);
+  }
+
+  // What a grabbed copy's description says: the pool chore's period and stars, dated today.
+  _grabDesc(raw) { const c = this._parseChore(raw); return `${c.period}${c.stars ? ` ${c.stars}⭐` : ""} ${ymd(new Date())}`; }
+
+  // The kid who took a pool chore today and their copy of it, an open copy first.
+  // shortcut: a parent-made one-off with the same name, period and stars today looks like a copy; rare.
+  _grabCopy(raw) {
+    const d = this._grabDesc(raw);
+    const all = this._people.filter((x) => x.chores).flatMap((k) => (this._todos[k.chores] || []).filter((i) => i.summary === raw.summary && i.description === d).map((copy) => ({ kid: k, copy })));
+    return all.find((g) => g.copy.status !== "completed") || all[0] || null;
+  }
+
+  // Undoes a grab: takes the copy off the kid's chart, then reopens the chore in the pool. No PIN, like grabbing.
+  // shortcut: a failed reopen leaves it taken with no copy (tap again to reopen); two tablets un-grabbing at once,
+  // or a pool chore renamed after the grab, can still go wrong until the nightly reset.
+  async _ungrabChore(uid) {
+    const pool = this._config.grabs_list;
+    const raw = (this._todos[pool] || []).find((i) => i.uid === uid);
+    if (!raw || raw.status !== "completed") return;
+    const g = this._grabCopy(raw);
+    // ticked on another screen while the confirm was open: its stars are paid, keep it
+    if (g && g.copy.status === "completed") return this._toast(`${g.kid.name} already did ${raw.summary}`);
+    if (g) await this._svc("todo", "remove_item", { item: g.copy.uid }, { entity_id: g.kid.chores });
+    await this._svc("todo", "update_item", { item: uid, status: "needs_action" }, { entity_id: pool });
+    this._toast(`${raw.summary} is up for grabs again`);
   }
 
   // Adds delta stars with counter.increment/decrement, one step per call. Each step is atomic in HA,
@@ -1470,7 +1494,12 @@ class SkyFamCard extends HTMLElement {
       case "chore-edit": this._gate(() => { this._editChores = !this._editChores; this._render(); }); break;
       case "grab": {
         const raw = (this._todos[this._config.grabs_list] || []).find((i) => i.uid === el.dataset.uid);
-        if (raw && raw.status !== "completed") this._openModal({ type: "grab", uid: raw.uid, name: raw.summary });
+        if (!raw) break;
+        if (raw.status !== "completed") { this._openModal({ type: "grab", uid: raw.uid, name: raw.summary }); break; }
+        const g = this._grabCopy(raw);
+        // a done copy already earned its stars; untick it on the kid's chart first
+        if (g && g.copy.status === "completed") { this._toast(`${g.kid.name} already did ${raw.summary}. Untick it on ${g.kid.name}'s chart first`); break; }
+        this._openModal({ type: "confirm", text: `Put “${raw.summary}” back up for grabs?${g ? ` It comes off ${g.kid.name}'s chart.` : ""}`, onYes: () => this._ungrabChore(raw.uid) });
         break;
       }
       case "grab-kid": {

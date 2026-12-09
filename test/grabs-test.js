@@ -76,9 +76,23 @@ const srv = http.createServer((q, r) => { const p = path.join(root, decodeURICom
   ok(ups.length === 1 && ups[0].data.status === "completed", "pool chore marked taken");
   ok(logs.findIndex((l) => l.includes("todo.skyfam_grabs")) < logs.findIndex((l) => l.includes("add_item")), "pool is ticked before the kid's copy is added");
   ok((await c().locator(".kid:has-text('Leo') .chore:has-text('Walk the dog')").count()) === 1, "Leo sees it on his chart");
-  await pool.locator(".chore:has-text('Sweep the porch')").click(); await pg.waitForTimeout(200);
-  ok((await modal().count()) === 0, "a taken pool chore can't be grabbed again");
   await shot("3-grabbed");
+
+  // un-claim: a done copy is refused, an open one comes off the kid's chart and the pool reopens
+  const leoWalk = () => c().locator(".kid:has-text('Leo') .chore:has-text('Walk the dog')");
+  await leoWalk().click(); await pg.waitForTimeout(300);
+  await pool.locator(".chore:has-text('Walk the dog')").click(); await pg.waitForTimeout(200);
+  ok((await modal().count()) === 0 && (await c().locator(".toast").innerText()).includes("Untick it"), "a taken chore that's already done can't be put back");
+  await leoWalk().click(); await pg.waitForTimeout(300);
+  await pool.locator(".chore:has-text('Walk the dog')").click(); await pg.waitForTimeout(200);
+  ok((await modal().innerText()).includes("off Leo's chart"), "tapping a taken chore offers to put it back");
+  await modal().locator("[data-act=confirm-yes]").click(); await pg.waitForTimeout(400);
+  ok(svc("remove_item").some((x) => x.target.entity_id === "todo.leo_chores"), "Leo's copy is removed");
+  ok(svc("update_item").filter((x) => x.data.item === "g1").pop().data.status === "needs_action", "pool chore reopened");
+  ok((await leoWalk().count()) === 0 && !(await pool.locator(".chore:has-text('Walk the dog')").getAttribute("class")).includes("done"), "back in the pool, gone from Leo");
+  await pool.locator(".chore:has-text('Sweep the porch')").click(); await pg.waitForTimeout(200);
+  ok(!(await modal().innerText()).includes("chart"), "a taken chore with no copy just reopens");
+  await modal().locator("[data-act=close]").click(); await pg.waitForTimeout(200);
 
   // a failed add reopens the pool chore, so nobody holds it
   await pg.evaluate(() => {
