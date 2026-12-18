@@ -17,6 +17,37 @@ const splitEmoji = (s) => { s = String(s || ""); const m = s.match(EMOJI_RE); re
 const CHORE_EMOJI = ["🛏️", "🪥", "👕", "🧺", "🍽️", "🥄", "🧸", "🧹", "🗑️", "🐶", "🌱", "📚", "🎒", "🚿", "🧼", "🎹", "🏀", "💧"];
 const REWARD_EMOJI = ["📱", "🎮", "🎬", "🍕", "🍦", "🍪", "🧁", "🎁", "💵", "🛝", "🏊", "🎨", "📖", "🌙", "🚲", "🧸"];
 const parseLocalDate = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+// Time zone, language and 12/24h from the user's HA profile (set by applyLocale). With "Use server time zone" the card's
+// Dates are wall clocks: their local fields hold the time in TZ, so the date math needs no zone. Instants coming
+// from HA go through toWall, instants sent to HA through fromWall.
+// shortcut: a wall time that falls in the browser's own DST gap shifts an hour; kiosks run in UTC, which has none.
+let TZ = null, LOCALE = [], HC; // HC: hourCycle, not hour12, which makes 24-hour en-US read 24:30 in older browsers
+const tzFmts = {};
+const toWall = (x) => {
+  const d = new Date(x);
+  if (!TZ || isNaN(d)) return d;
+  const f = tzFmts[TZ] || (tzFmts[TZ] = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" }));
+  const p = Object.fromEntries(f.formatToParts(d).map((x) => [x.type, +x.value]));
+  return new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second, d.getUTCMilliseconds());
+};
+const wallNow = () => toWall(Date.now());
+const utcFields = (d) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds());
+const fromWall = (d) => {
+  if (!TZ) return d;
+  const u = utcFields(d), off = (t) => utcFields(toWall(t)) - t;
+  let t = u - off(u);
+  t = u - off(t); // second pass: the offset can differ across a DST change
+  return new Date(t);
+};
+const applyLocale = (hass) => {
+  const l = hass.locale || {};
+  let tz = (l.time_zone === "server" && hass.config && hass.config.time_zone) || null, lang = l.language || [];
+  try { new Intl.DateTimeFormat(lang, { timeZone: tz || undefined }); } catch (e) { tz = null; lang = []; }
+  TZ = tz; LOCALE = lang;
+  HC = { 12: "h12", 24: "h23" }[l.time_format];
+  if (l.time_format === "system") HC = new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hourCycle;
+  return `${TZ}|${LOCALE}|${HC}`;
+};
 
 const WEATHER_ICON = {
   "clear-night": "🌙", cloudy: "☁️", exceptional: "⚠️", fog: "🌫️", hail: "🌨️", lightning: "🌩️",
@@ -94,7 +125,7 @@ const buildRrule = (f) => {
   let r = `FREQ=${freq}${f.repeat === "WEEKLY2" ? ";INTERVAL=2" : ""}`;
   if (freq === "WEEKLY" && f.days.length) r += `;BYDAY=${f.days.map((d) => RR_DAYS[d]).join(",")}`;
   // UNTIL is a date for all-day events, else UTC (RFC 5545 when DTSTART has a time zone)
-  if (f.until) r += `;UNTIL=${f.allDay ? f.until.replace(/-/g, "") : new Date(+parseLocalDate(f.until) + DAY_MS - 1000).toISOString().replace(/[-:]|\.\d{3}/g, "")}`;
+  if (f.until) r += `;UNTIL=${f.allDay ? f.until.replace(/-/g, "") : fromWall(new Date(+parseLocalDate(f.until) + DAY_MS - 1000)).toISOString().replace(/[-:]|\.\d{3}/g, "")}`;
   return r;
 };
 const rruleText = (rr) => {
@@ -105,15 +136,15 @@ const rruleText = (rr) => {
   let t = n > 1 ? `Every ${n} ${unit}s` : `Every ${unit}`;
   if (p.BYDAY) t += " on " + dayLabel(p.BYDAY.split(",").map((d) => RR_DAYS.indexOf(d.slice(-2))).filter((d) => d >= 0));
   if (p.UNTIL) {
-    const u = p.UNTIL, d = u.endsWith("Z") ? new Date(Date.UTC(+u.slice(0, 4), +u.slice(4, 6) - 1, +u.slice(6, 8), +u.slice(9, 11), +u.slice(11, 13))) : new Date(+u.slice(0, 4), +u.slice(4, 6) - 1, +u.slice(6, 8));
-    t += ` until ${d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}`;
+    const u = p.UNTIL, d = u.endsWith("Z") ? toWall(Date.UTC(+u.slice(0, 4), +u.slice(4, 6) - 1, +u.slice(6, 8), +u.slice(9, 11), +u.slice(11, 13))) : new Date(+u.slice(0, 4), +u.slice(4, 6) - 1, +u.slice(6, 8));
+    t += ` until ${d.toLocaleDateString(LOCALE, { month: "short", day: "numeric", year: "numeric" })}`;
   }
   return t;
 };
-// "2026-11-05", "16:30" -> "2026-11-05T16:30:00-05:00" in this device's time zone, the one the card shows times in
+// "2026-11-05", "16:30" -> "2026-11-05T16:30:00-05:00" in the time zone the card shows times in
 const isoLocal = (ds, hm) => {
   const [h, m] = hm.split(":").map(Number), d = parseLocalDate(ds); d.setHours(h, m);
-  const o = -d.getTimezoneOffset();
+  const o = Math.round((utcFields(d) - fromWall(d)) / 60000);
   return `${ds}T${pad(h)}:${pad(m)}:00${o < 0 ? "-" : "+"}${pad(Math.floor(Math.abs(o) / 60))}:${pad(Math.abs(o) % 60)}`;
 };
 const CAL_DELETE = 2, CAL_UPDATE = 4; // calendar entity supported_features bits
@@ -126,16 +157,16 @@ const everyLabel = (c) => {
   if (!e) return days;
   const u = UNITS.find((x) => x.v === e.unit).label;
   return `Every ${e.n > 1 ? `${e.n} ${u}s` : u}${e.unit === "w" ? ` · ${days || dayLabel([e.start.getDay()])}` : e.unit === "m" ? ` · day ${e.start.getDate()}` : ""}`
-    + (e.until ? ` · until ${e.until.toLocaleDateString([], { month: "short", day: "numeric", ...(e.until.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) })}` : e.count ? ` · ${e.count} times` : "");
+    + (e.until ? ` · until ${e.until.toLocaleDateString(LOCALE, { month: "short", day: "numeric", ...(e.until.getFullYear() !== wallNow().getFullYear() && { year: "numeric" }) })}` : e.count ? ` · ${e.count} times` : "");
 };
-const dateLabel = (dates) => dates.map((d) => parseLocalDate(d).toLocaleDateString([], { month: "short", day: "numeric" })).join(", ");
+const dateLabel = (dates) => dates.map((d) => parseLocalDate(d).toLocaleDateString(LOCALE, { month: "short", day: "numeric" })).join(", ");
 
 class SkyFamCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
     this._view = "today";
-    this._anchor = startOfDay(new Date()); // week/month anchor
+    this._anchor = startOfDay(wallNow()); // week/month anchor
     this._events = {}; // rangeKey -> {ts, events, loading}
     this._todos = {}; // entity -> items
     this._forecast = [];
@@ -225,6 +256,14 @@ class SkyFamCard extends HTMLElement {
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
+    const loc = applyLocale(hass);
+    if (loc !== this._loc) { // the profile's zone or language changed: Dates made under the old one are stale
+      this._loc = loc;
+      this._anchor = startOfDay(wallNow());
+      this._events = {};
+      this._modal = null; // an open event holds old-zone times that Edit would save in the new zone
+      this._sig = "";
+    }
     if (!this._built) this._build();
     this._applyTheme();
     if (first || !this._subscribed) this._subscribe();
@@ -307,14 +346,14 @@ class SkyFamCard extends HTMLElement {
   // Forecast for an event: the hourly entry nearest its start (within 90 min), else that day's forecast.
   _evWeather(ev) {
     if (!this._config.event_weather) return null;
-    const t = ev.start.getTime();
+    const t = +fromWall(ev.start); // compare real instants: one conversion, not one per hourly entry
     let best = null;
     if (!ev.allDay) (this._hourly || []).forEach((f) => { const d = Math.abs(new Date(f.datetime) - t); if (d <= 5400000 && (!best || d < best.d)) best = { d, f }; });
-    return best ? best.f : this._forecast.find((f) => sameDay(new Date(f.datetime), ev.start)) || null;
+    return best ? best.f : this._forecast.find((f) => sameDay(toWall(f.datetime), ev.start)) || null;
   }
 
   _range() {
-    const today = startOfDay(new Date());
+    const today = startOfDay(wallNow());
     if (this._view === "planner") {
       const d = startOfDay(this._anchor);
       return [d, addDays(d, 1)];
@@ -347,13 +386,14 @@ class SkyFamCard extends HTMLElement {
   }
 
   async _fetch(key, start, end) {
-    const prev = this._events[key];
+    const prev = this._events[key], loc = this._loc;
     this._events[key] = { ts: prev ? prev.ts : 0, events: prev ? prev.events : null, loading: true };
     const cals = [...new Set([...this._people, ...this._shared].flatMap((o) => o.calendars))];
     const results = await Promise.all(cals.map((cal) =>
-      this._hass.callApi("GET", `calendars/${cal}?start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}`)
+      this._hass.callApi("GET", `calendars/${cal}?start=${encodeURIComponent(fromWall(start).toISOString())}&end=${encodeURIComponent(fromWall(end).toISOString())}`)
         .then((evs) => evs.map((e) => this._normEvent(e, cal)))
         .catch((e) => { console.warn("skyfam calendar", cal, e); return []; })));
+    if (loc !== this._loc) return; // the zone changed mid-fetch: this range and these Dates are stale
     const seen = new Set();
     const events = this._combine(results.flat().filter((e) => { const k = e.calendar + e.uid + e.start.getTime(); if (seen.has(k)) return false; seen.add(k); return true; }))
       .sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start));
@@ -363,8 +403,8 @@ class SkyFamCard extends HTMLElement {
 
   _normEvent(e, cal) {
     const allDay = !!(e.start && e.start.date);
-    const start = allDay ? parseLocalDate(e.start.date) : new Date(e.start.dateTime);
-    const end = allDay ? parseLocalDate(e.end.date) : new Date(e.end.dateTime);
+    const start = allDay ? parseLocalDate(e.start.date) : toWall(e.start.dateTime);
+    const end = allDay ? parseLocalDate(e.end.date) : toWall(e.end.dateTime);
     let owner = this._calOwners[cal];
     let title = e.summary || "(no title)";
     // "[Ethan] - Wrestling" -> owner Ethan, title "Wrestling"
@@ -419,7 +459,7 @@ class SkyFamCard extends HTMLElement {
     const dates = parseDates(item.description);
     const every = dates ? null : parseEvery(item.description);
     if (days && days.length === 7 && !every) days = null; // all 7 days is every day
-    const now = new Date();
+    const now = wallNow();
     const today = dates ? dates.includes(ymd(now)) : every ? everyToday(every, days, now, Number(this._config.first_day) || 0) : !days || days.includes(now.getDay());
     return { ...item, stars, period, days, dates, every, today, done: item.status === "completed" };
   }
@@ -459,7 +499,7 @@ class SkyFamCard extends HTMLElement {
   }
 
   // What a grabbed copy's description says: the pool chore's period and stars, dated today.
-  _grabDesc(raw) { const c = this._parseChore(raw); return `${c.period}${c.stars ? ` ${c.stars}⭐` : ""} ${ymd(new Date())}`; }
+  _grabDesc(raw) { const c = this._parseChore(raw); return `${c.period}${c.stars ? ` ${c.stars}⭐` : ""} ${ymd(wallNow())}`; }
 
   // The kid who took a pool chore today and their copy of it, an open copy first.
   // shortcut: a parent-made one-off with the same name, period and stars today looks like a copy; rare.
@@ -681,7 +721,7 @@ class SkyFamCard extends HTMLElement {
 
   async _addSticker(uid) {
     const c = this._challenges().find((x) => x.uid === uid);
-    const today = ymd(new Date());
+    const today = ymd(wallNow());
     if (!c || c.stickers.includes(today) || c.won === today || c.stickers.length >= c.goal) return; // the day a prize is won doesn't also start the next round
     const stickers = [...c.stickers, today];
     await this._setStickers(c, stickers);
@@ -700,11 +740,11 @@ class SkyFamCard extends HTMLElement {
     try {
       const owed = this._config.rewards_owed_list, prize = c.prize || `${c.icon} ${c.name}`;
       // the name tells two challenges with the same prize apart; ⭐ and · are dropped so the owed list can't read it as a star cost or a new part
-      const description = `${c.kid} · ${c.name.replace(/[⭐·]/g, "").replace(/\s+/g, " ").trim()} · redeemed ${new Date().toLocaleDateString([], { month: "short", day: "numeric" })}`;
+      const description = `${c.kid} · ${c.name.replace(/[⭐·]/g, "").replace(/\s+/g, " ").trim()} · redeemed ${wallNow().toLocaleDateString(LOCALE, { month: "short", day: "numeric" })}`;
       // a retry after the reset failed finds the prize already owed and doesn't add it twice
       const already = (this._todos[owed] || []).some((i) => i.status !== "completed" && i.summary === prize && i.description === description);
       if (owed && !already) await this._svc("todo", "add_item", { item: prize, description }, { entity_id: owed });
-      c.won = ymd(new Date());
+      c.won = ymd(wallNow());
       await this._setStickers(c, []);
       this._celebrate(`🏆 ${c.kid || "You"} did it! ${c.goal} stickers${c.prize ? `: ${c.prize}` : ""}${owed ? " is on the owed list" : ""}`, true);
     } finally { this._claiming = false; }
@@ -742,12 +782,12 @@ class SkyFamCard extends HTMLElement {
       if (!f.date) { this._toast("Pick the day"); return false; }
       rule = f.date;
     } else {
-      const n = Math.max(1, parseInt(f.n) || 1), unit = ["d", "w", "m"].includes(f.unit) ? f.unit : "d", start = f.start || ymd(new Date());
+      const n = Math.max(1, parseInt(f.n) || 1), unit = ["d", "w", "m"].includes(f.unit) ? f.unit : "d", start = f.start || ymd(wallNow());
       const end = f.end === "on" ? f.until : f.end === "after" ? Math.max(1, parseInt(f.count) || 0) : "";
       if (f.end === "on" && (!f.until || f.until < start)) { this._toast("The end date can't be before the start"); return false; }
       const days = unit === "w" && f.days.length ? f.days : [];
       // the short form has no start date, so a future start needs the full rule
-      if (n === 1 && !end && unit !== "m" && start <= ymd(new Date())) rule = unit === "d" || days.length === 7 ? "" : (days.length ? days : [parseLocalDate(start).getDay()]).map((d) => DAYS[d]).join(",");
+      if (n === 1 && !end && unit !== "m" && start <= ymd(wallNow())) rule = unit === "d" || days.length === 7 ? "" : (days.length ? days : [parseLocalDate(start).getDay()]).map((d) => DAYS[d]).join(",");
       else rule = [days.map((d) => DAYS[d]).join(","), `every ${n}${unit} ${to8(start)}`, f.end === "on" ? `until ${to8(f.until)}` : end ? `for ${end}` : ""].filter(Boolean).join(" ");
     }
     const description = f.period + (f.stars > 0 ? ` ${f.stars}⭐` : "") + (rule ? ` ${rule}` : "");
@@ -861,18 +901,18 @@ class SkyFamCard extends HTMLElement {
 
   _onTick() {
     const t = this.shadowRoot.querySelector(".clock");
-    if (t) t.innerHTML = this._timeStr(new Date());
+    if (t) t.innerHTML = this._timeStr(wallNow());
     const idle = (Number(this._config.idle_return_minutes) || 0) * 60000;
     if (idle && Date.now() - this._lastTouch > idle && (this._view !== this._home() || this._modal || this._editChores)) {
       this._view = this._home();
-      this._anchor = startOfDay(new Date());
+      this._anchor = startOfDay(wallNow());
       this._modal = null;
       this._editChores = false; // edit mode sits behind the parent PIN, so it locks again when the screen is left alone
       this._scrollNow = this._view === "planner";
       this._render();
     }
     // day rollover / periodic refresh
-    if (this._dayKey !== ymd(new Date())) { this._dayKey = ymd(new Date()); this._events = {}; this._render(); }
+    if (this._dayKey !== ymd(wallNow())) { this._dayKey = ymd(wallNow()); this._events = {}; this._render(); }
     // calendars aren't in _stateSig, so an untouched screen never re-fetched; re-render once the cache goes stale
     else if (Object.values(this._events).some((c) => !c.loading && Date.now() - c.ts >= 5 * 60000)) {
       this._render(); // visible ranges re-fetch here (and are now loading); drop stale ranges nobody asked for
@@ -894,7 +934,7 @@ class SkyFamCard extends HTMLElement {
     const v = this._config.default_view || "today";
     return tabs.some((n) => n.id === v) ? v : tabs[0].id;
   }
-  _timeStr(d) { return esc(d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })).replace(/\s?([AP]M)/i, "<small>$1</small>"); }
+  _timeStr(d) { return esc(d.toLocaleTimeString(LOCALE, { hour: "numeric", minute: "2-digit", hourCycle: HC })).replace(/\s?([AP]M)/i, "<small>$1</small>"); }
 
   _render() {
     if (!this._built || !this._hass) return;
@@ -927,24 +967,24 @@ class SkyFamCard extends HTMLElement {
       if (el) { el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch (e) {} }
     }
     // inline clock text uses html
-    const c = root.querySelector(".clock"); if (c) c.innerHTML = this._timeStr(new Date());
+    const c = root.querySelector(".clock"); if (c) c.innerHTML = this._timeStr(wallNow());
   }
 
   _renderTop() {
-    const now = new Date();
+    const now = wallNow();
     const w = this._config.weather_entity && this._hass.states[this._config.weather_entity];
     const today = this._forecast[0];
     // the next days after today; CSS hides some on narrower screens
-    const next = this._forecast.filter((f) => { const d = new Date(f.datetime); return d > now && !sameDay(d, now); }).slice(0, 5);
+    const next = this._forecast.filter((f) => { const d = toWall(f.datetime); return d > now && !sameDay(d, now); }).slice(0, 5);
     const weather = w ? `<div class="wx"><span class="wx-i">${WEATHER_ICON[w.state] || "🌡️"}</span><span class="wx-t">${Math.round(w.attributes.temperature)}°</span>${today ? `<span class="wx-hl">${Math.round(today.temperature)}° / ${Math.round(today.templow)}°</span>` : ""}${next.length ? `<span class="wx-days">${next.map((f) =>
-      `<span class="wx-d"><small>${new Date(f.datetime).toLocaleDateString([], { weekday: "short" })}</small>${WEATHER_ICON[f.condition] || "🌡️"} ${Math.round(f.temperature)}°</span>`).join("")}</span>` : ""}</div>` : "";
+      `<span class="wx-d"><small>${toWall(f.datetime).toLocaleDateString(LOCALE, { weekday: "short" })}</small>${WEATHER_ICON[f.condition] || "🌡️"} ${Math.round(f.temperature)}°</span>`).join("")}</span>` : ""}</div>` : "";
     const chips = [...this._people, ...this._shared].map((p) => {
       return `<button class="chip ${this._hidden.has(p.key) ? "off" : ""}" data-act="filter" data-k="${esc(p.key)}" style="--c:${p.color}">
         ${this._avatar(p)}${esc(p.name)}</button>`;
     }).join("");
     const tm = THEMES.find((t) => t.id === this._themeMode()) || THEMES[0];
     const themeBtn = `<button class="themebtn" data-act="theme" title="Theme: ${tm.label}">${tm.icon}<span>${tm.label}</span></button>`;
-    return `<div class="when"><div class="clock"></div><div class="date">${now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</div></div>
+    return `<div class="when"><div class="clock"></div><div class="date">${now.toLocaleDateString(LOCALE, { weekday: "long", month: "long", day: "numeric" })}</div></div>
       ${this._config.title ? `<div class="title">${esc(this._config.title)}</div>` : ""}
       ${weather}${themeBtn}${this._headerButtons()}
       <div class="chips">${["today", "planner", "week", "month"].includes(this._view) ? chips : ""}</div>`;
@@ -958,12 +998,13 @@ class SkyFamCard extends HTMLElement {
   // --c is the first owner's color, --c2 the second's when the event is on two people's calendars
   _evStyle(e) { return `--c:${e.color}${e.owners.length > 1 ? `;--c2:${e.owners[1].color}` : ""}`; }
   _evId(e) { return e.calendar + "|" + e.uid + "|" + e.start.getTime(); }
-  _fmtTime(d) { return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(/\s?([AP])M/i, (m, a) => a.toLowerCase()); }
+  // "4pm", "4:30pm"; 24-hour times keep their ":00" ("16:00")
+  _fmtTime(d) { const s = d.toLocaleTimeString(LOCALE, { hour: "numeric", minute: "2-digit", hourCycle: HC }); return /[AP]M/i.test(s) ? s.replace(":00", "").replace(/\s?([AP])M/i, (m, a) => a.toLowerCase()) : s; }
 
   _view_today() {
     const [s, e] = this._range();
     const events = this._eventsFor(s, e);
-    const now = new Date();
+    const now = wallNow();
     const vis = this._visible(events);
     const dayBlock = (day, label) => {
       const all = this._onDay(vis, day);
@@ -982,7 +1023,7 @@ class SkyFamCard extends HTMLElement {
       return `<div class="day-block"><h3>${label}</h3>${rows}</div>`;
     };
     const sched = events === null ? `<div class="empty">Loading calendar…</div>` :
-      dayBlock(now, "Today") + dayBlock(addDays(now, 1), "Tomorrow") + dayBlock(addDays(now, 2), addDays(now, 2).toLocaleDateString([], { weekday: "long" }));
+      dayBlock(now, "Today") + dayBlock(addDays(now, 1), "Tomorrow") + dayBlock(addDays(now, 2), addDays(now, 2).toLocaleDateString(LOCALE, { weekday: "long" }));
     const kids = this._people.filter((p) => p.chores);
     const chores = kids.map((p) => {
       const items = this._chores(p);
@@ -1031,9 +1072,9 @@ class SkyFamCard extends HTMLElement {
   }
 
   _dayHead(d) {
-    const fc = this._forecast.find((f) => sameDay(new Date(f.datetime), d));
-    const isToday = sameDay(d, new Date());
-    return `<div class="dh ${isToday ? "today" : ""}"><span class="dn">${d.toLocaleDateString([], { weekday: "short" })}</span><span class="dd">${d.getDate()}</span>${fc ? `<span class="df">${WEATHER_ICON[fc.condition] || ""} ${Math.round(fc.temperature)}°</span>` : ""}</div>`;
+    const fc = this._forecast.find((f) => sameDay(toWall(f.datetime), d));
+    const isToday = sameDay(d, wallNow());
+    return `<div class="dh ${isToday ? "today" : ""}"><span class="dn">${d.toLocaleDateString(LOCALE, { weekday: "short" })}</span><span class="dd">${d.getDate()}</span>${fc ? `<span class="df">${WEATHER_ICON[fc.condition] || ""} ${Math.round(fc.temperature)}°</span>` : ""}</div>`;
   }
 
   _navBar(label) {
@@ -1050,19 +1091,19 @@ class SkyFamCard extends HTMLElement {
   _view_planner() {
     const day = startOfDay(this._anchor);
     const events = this._eventsFor(...this._range());
-    const now = new Date();
+    const now = wallNow();
     const H = Number(this._config.planner_hour_height) || 64;
     const h0 = Math.max(0, Math.min(23, Number(this._config.planner_start_hour ?? 6)));
     const h1 = Math.max(h0 + 1, Math.min(24, Number(this._config.planner_end_hour ?? 22)));
     const cols = this._plannerCols();
-    const label = day.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+    const label = day.toLocaleDateString(LOCALE, { weekday: "long", month: "long", day: "numeric" });
     if (events === null) return this._navBar(label) + `<div class="empty">Loading…</div>`;
     const list = this._onDay(this._visible(events), day);
     const colsOf = (e) => (e.owners.length ? e.owners.map((o) => (o.shared ? "shared" : o.key)) : ["shared"]);
     // clock hours, not hours since midnight: a clock-change day has 23 or 25 hours
     const next = addDays(day, 1);
     const hr = (t) => (t < day ? -1 : t >= next ? 24 : t.getHours() + t.getMinutes() / 60);
-    const hourRows = [...Array(h1 - h0)].map((_, i) => `<div class="pl-hr" style="top:${i * H}px"><span>${new Date(day.getFullYear(), day.getMonth(), day.getDate(), h0 + i).toLocaleTimeString([], { hour: "numeric" }).replace(/\s?([AP])M/i, (m, a) => a.toLowerCase())}</span></div>`).join("");
+    const hourRows = [...Array(h1 - h0)].map((_, i) => `<div class="pl-hr" style="top:${i * H}px"><span>${new Date(day.getFullYear(), day.getMonth(), day.getDate(), h0 + i).toLocaleTimeString(LOCALE, { hour: "numeric", hourCycle: HC }).replace(/\s?([AP])M/i, (m, a) => a.toLowerCase())}</span></div>`).join("");
     const allCells = [];
     const body = cols.map((c) => {
       const mine = list.filter((e) => colsOf(e).includes(c.key));
@@ -1122,9 +1163,9 @@ class SkyFamCard extends HTMLElement {
     const [s, e] = this._range();
     const events = this._eventsFor(s, e);
     const vis = this._visible(events);
-    const now = new Date();
+    const now = wallNow();
     const days = [...Array(7)].map((_, i) => addDays(s, i));
-    const label = `${s.toLocaleDateString([], { month: "short", day: "numeric" })} – ${addDays(s, 6).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}`;
+    const label = `${s.toLocaleDateString(LOCALE, { month: "short", day: "numeric" })} – ${addDays(s, 6).toLocaleDateString(LOCALE, { month: "short", day: "numeric", year: "numeric" })}`;
     const cols = days.map((d) => {
       const list = this._onDay(vis, d);
       const isPast = startOfDay(d) < startOfDay(now);
@@ -1139,9 +1180,9 @@ class SkyFamCard extends HTMLElement {
     const [s] = this._range();
     const events = this._eventsFor(...this._range());
     const vis = this._visible(events);
-    const now = new Date();
+    const now = wallNow();
     const m = this._anchor.getMonth();
-    const heads = [...Array(7)].map((_, i) => `<div class="mh">${addDays(s, i).toLocaleDateString([], { weekday: "short" })}</div>`).join("");
+    const heads = [...Array(7)].map((_, i) => `<div class="mh">${addDays(s, i).toLocaleDateString(LOCALE, { weekday: "short" })}</div>`).join("");
     const cells = [...Array(this._weeks * 7)].map((_, i) => {
       const d = addDays(s, i);
       const list = this._onDay(vis, d);
@@ -1149,7 +1190,7 @@ class SkyFamCard extends HTMLElement {
       return `<div class="mc ${d.getMonth() !== m ? "out" : ""} ${sameDay(d, now) ? "today" : ""}" data-act="day" data-date="${ymd(d)}">
         <span class="mcd">${d.getDate()}</span>${list.slice(0, 3).map((ev) => `<span class="mp ${ev.owners.length > 1 ? "multi" : ""}" style="${this._evStyle(ev)}">${ev.allDay ? "" : `<b>${this._fmtTime(ev.start)}</b> `}${esc(ev.title)}</span>`).join("")}${more}</div>`;
     }).join("");
-    const label = this._anchor.toLocaleDateString([], { month: "long", year: "numeric" });
+    const label = this._anchor.toLocaleDateString(LOCALE, { month: "long", year: "numeric" });
     return this._navBar(label) + (events === null ? `<div class="empty">Loading…</div>` : `<div class="month" style="grid-template-rows:auto repeat(${this._weeks}, minmax(78px, 1fr))">${heads}${cells}</div>`);
   }
 
@@ -1199,13 +1240,13 @@ class SkyFamCard extends HTMLElement {
       ${!compact && done.length ? `<button class="showdone" data-act="showdone" data-e="${esc(l.entity)}">${this._showDone.has(l.entity) ? "Hide" : "Show"} completed (${done.length})</button>${this._showDone.has(l.entity) ? done.map(row).join("") : ""}` : ""}</div>`;
   }
   _fmtDue(due) {
-    const d = due.length === 10 ? parseLocalDate(due) : new Date(due);
-    const t = startOfDay(new Date());
+    const d = due.length === 10 ? parseLocalDate(due) : toWall(due);
+    const t = startOfDay(wallNow());
     const diff = Math.round((startOfDay(d) - t) / DAY_MS);
     if (diff === 0) return "Today";
     if (diff === 1) return "Tomorrow";
-    if (diff < 0) return `Overdue · ${d.toLocaleDateString([], { month: "short", day: "numeric" })}`;
-    return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+    if (diff < 0) return `Overdue · ${d.toLocaleDateString(LOCALE, { month: "short", day: "numeric" })}`;
+    return d.toLocaleDateString(LOCALE, { weekday: "short", month: "short", day: "numeric" });
   }
 
   _view_lists() {
@@ -1216,7 +1257,7 @@ class SkyFamCard extends HTMLElement {
   _view_challenges() {
     const bar = `<div class="chorebar"><button class="btn primary" data-act="ch-add">＋ New challenge</button></div>`;
     if (!this._todos[this._config.challenges_list]) return bar + `<div class="empty">Loading…</div>`;
-    const today = ymd(new Date());
+    const today = ymd(wallNow());
     const cards = this._challenges().map((c) => {
       const n = c.stickers.length, won = n >= c.goal, mine = c.stickers.includes(today) || c.won === today;
       const slots = [...Array(c.goal)].map((_, i) => i < n
@@ -1245,8 +1286,8 @@ class SkyFamCard extends HTMLElement {
     let inner = "";
     if (m.type === "event") {
       const e = m.ev;
-      const when = e.allDay ? `${e.start.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })} · All day`
-        : `${e.start.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })} · ${this._fmtTime(e.start)} – ${this._fmtTime(e.end)}`;
+      const when = e.allDay ? `${e.start.toLocaleDateString(LOCALE, { weekday: "long", month: "long", day: "numeric" })} · All day`
+        : `${e.start.toLocaleDateString(LOCALE, { weekday: "long", month: "long", day: "numeric" })} · ${this._fmtTime(e.start)} – ${this._fmtTime(e.end)}`;
       const can = this._canChange(e), rec = !!e.recurrenceId;
       const del = can.del ? (rec ? `<button class="btn danger" data-act="event-del" data-scope="one">Delete this one</button><button class="btn danger" data-act="event-del" data-scope="future">Delete this and later</button>`
         : `<button class="btn danger" data-act="event-del">Delete</button>`) : "";
@@ -1259,7 +1300,7 @@ class SkyFamCard extends HTMLElement {
     } else if (m.type === "day") {
       const d = parseLocalDate(m.date);
       const evs = this._onDay(this._visible(this._eventsFor(...this._range())), d);
-      inner = `<h2>${d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</h2>
+      inner = `<h2>${d.toLocaleDateString(LOCALE, { weekday: "long", month: "long", day: "numeric" })}</h2>
         ${evs.map((ev) => this._evPill(ev)).join("") || `<div class="empty small">Nothing planned</div>`}
         <button class="btn primary" data-act="add-event" data-date="${m.date}">＋ Add event</button>`;
     } else if (m.type === "add") {
@@ -1319,7 +1360,7 @@ class SkyFamCard extends HTMLElement {
         <div class="ev-rep">
         <div class="row ev-line"><span>Repeat every</span><input class="in num" type="number" min="1" max="99" name="n" value="${esc(m.n || 1)}">
           <select class="in" name="unit">${UNITS.map((u) => `<option value="${u.v}" ${u.v === (m.unit || "d") ? "selected" : ""}>${u.label}</option>`).join("")}</select>
-          <span class="ev-from"><span>from</span><input class="in" type="date" name="start" value="${esc(m.start || ymd(new Date()))}"></span></div>
+          <span class="ev-from"><span>from</span><input class="in" type="date" name="start" value="${esc(m.start || ymd(wallNow()))}"></span></div>
         <div class="ev-days"><div class="lbl">Repeat on <small>(none picked = the start day)</small></div>
         <div class="who">${[0, 1, 2, 3, 4, 5, 6].map((i) => (i + (Number(this._config.first_day) || 0)) % 7).map((d) => `<label class="whochip" style="--c:var(--accent)"><input type="checkbox" name="day" value="${d}" ${(m.days || []).includes(d) ? "checked" : ""}><span>${dayLabel([d])}</span></label>`).join("")}</div></div>
         <div class="lbl">Ends</div>
@@ -1379,7 +1420,7 @@ class SkyFamCard extends HTMLElement {
     const a = el.dataset.act;
     const all = () => this._eventsFor(...this._range()) || [];
     switch (a) {
-      case "view": this._view = el.dataset.v; this._anchor = startOfDay(new Date()); this._scrollNow = this._view === "planner"; this._render(); break;
+      case "view": this._view = el.dataset.v; this._anchor = startOfDay(wallNow()); this._scrollNow = this._view === "planner"; this._render(); break;
       case "filter": {
         const k = el.dataset.k;
         this._hidden.has(k) ? this._hidden.delete(k) : this._hidden.add(k);
@@ -1390,7 +1431,7 @@ class SkyFamCard extends HTMLElement {
         this._anchor = this._view === "month" ? new Date(this._anchor.getFullYear(), this._anchor.getMonth() + dir, 1) : addDays(this._anchor, (this._view === "planner" ? 1 : 7) * dir);
         this._render(); break;
       }
-      case "today": this._anchor = startOfDay(new Date()); this._scrollNow = this._view === "planner"; this._render(); break;
+      case "today": this._anchor = startOfDay(wallNow()); this._scrollNow = this._view === "planner"; this._render(); break;
       case "hbtn": {
         const b = this._config.header_buttons[el.dataset.i];
         this.dispatchEvent(new CustomEvent("hass-action", { bubbles: true, composed: true, detail: { config: { tap_action: b.tap_action }, action: "tap" } }));
@@ -1414,7 +1455,7 @@ class SkyFamCard extends HTMLElement {
       }
       case "day": this._openModal({ type: "day", date: el.dataset.date }); break;
       case "add-event": {
-        const now = new Date();
+        const now = wallNow();
         const h = Math.min(22, now.getHours() + 1);
         const first = this._people[0];
         this._openModal({ type: "add", date: el.dataset.date || ymd(now), start: `${pad(h)}:00`, end: `${pad(h + 1)}:00`, who: (this._shared[0] || first).key });
@@ -1473,7 +1514,7 @@ class SkyFamCard extends HTMLElement {
           await this._addStars(p.stars, -r.cost);
           const owedList = this._config.rewards_owed_list;
           if (owedList) await this._svc("todo", "add_item", { item: `${r.icon || "🎁"} ${r.name}`,
-            description: `${p.name} · ${r.cost}⭐ · redeemed ${new Date().toLocaleDateString([], { month: "short", day: "numeric" })}` }, { entity_id: owedList });
+            description: `${p.name} · ${r.cost}⭐ · redeemed ${wallNow().toLocaleDateString(LOCALE, { month: "short", day: "numeric" })}` }, { entity_id: owedList });
           this._celebrate(`${r.icon || "🎁"} ${r.name}!${owedList ? " Added to the owed list" : ""}`, true);
         } });
         break;
@@ -1548,7 +1589,7 @@ class SkyFamCard extends HTMLElement {
         } });
         break;
       }
-      case "date-today": { const i = this.shadowRoot.querySelector('.modal [name="date"]'); if (i) i.value = ymd(new Date()); break; }
+      case "date-today": { const i = this.shadowRoot.querySelector('.modal [name="date"]'); if (i) i.value = ymd(wallNow()); break; }
       case "emoji-pick": { const i = this.shadowRoot.querySelector('.modal [name="emoji"]'); if (i) i.value = el.dataset.e; break; }
       case "step": { const i = this.shadowRoot.querySelector(`.modal [name="${el.dataset.n || "cost"}"]`); if (i) i.value = Math.max(1, (Number(i.value) || 0) + Number(el.dataset.d)); break; }
       case "ch-sticker": el.disabled = true; this._addSticker(el.dataset.uid).catch(() => this._render()); break;

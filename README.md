@@ -88,6 +88,8 @@ Everything below can be set from the card's **Edit** screen instead of YAML:
 
 The preview updates as you type. Defaults are left out of the saved YAML so it stays short.
 
+**Time zone and language** come from your Home Assistant profile: the language, the 12/24-hour time format, and the time zone setting. A kiosk browser stuck in UTC shows the wrong times until you set the kiosk user's **Profile → Time zone → Use server time zone**.
+
 ## Configuration
 
 ```yaml
