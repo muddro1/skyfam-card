@@ -53,6 +53,39 @@ const srv=http.createServer((q,r)=>{const p=path.join(root,decodeURIComponent(q.
   await cfg({ tabs: [], header_buttons: [{ name: "Camera", url: "ks://camera", tap_action: { action: "none" } }] }); await pg.waitForTimeout(200);
   assert.equal(await c().locator(".top a.hbtn").getAttribute("href"), "ks://camera", "action none keeps the link");
   console.log("PASS header buttons");
+  // icons: mdi swaps known emoji for ha-icons as they render; an mdi: name is an icon in either mode
+  await pg.evaluate(() => customElements.define("ha-icon", class extends HTMLElement {}));
+  await cfg({ header_buttons: [], icons: "mdi" }); await pg.waitForTimeout(200);
+  const top = c().locator(".top");
+  assert.equal(await top.locator('.themebtn ha-icon.ei[icon="mdi:weather-sunny"]').count(), 1, "theme button icon");
+  assert.ok(await top.locator(".wx-i ha-icon.ei").count(), "weather icon");
+  assert.ok(!/\p{Extended_Pictographic}/u.test(await top.innerText()), "no emoji left in the header");
+  const toastIcons = (msg) => pg.evaluate((m) => { window.card._toast(m); return new Promise((r) => setTimeout(() => r([...window.card.shadowRoot.querySelectorAll(".toast ha-icon")].map((h) => h.getAttribute("icon"))), 0)); }, msg);
+  assert.deepEqual(await toastIcons("Got 3 ⭐ and mdi:dog 🧞"), ["mdi:star", "mdi:dog"], "toast: known emoji and mdi: name, unknown emoji left alone");
+  assert.equal(await c().locator(".toast").innerText(), "Got 3 and 🧞");
+  await pg.evaluate(() => window.card._openModal({ type: "chore-form", kids: [], period: "anytime", stars: 1, days: [], emoji: "🐶", name: "Feed", n: 1, unit: "d" }));
+  const emo = c().locator('.modal [name="emoji"]');
+  assert.equal(await emo.inputValue(), "mdi:dog", "the emoji box shows the mdi: name");
+  assert.equal(await pg.evaluate(() => window.card._unpick("mdi:dog")), "🐶", "an untouched box saves the stored emoji");
+  await c().locator('.modal [data-act="emoji-pick"]').first().click();
+  assert.equal(await emo.inputValue(), "mdi:bed", "picking saves the mdi: name");
+  assert.equal(await pg.evaluate(() => window.card._unpick("mdi:bed")), "mdi:bed");
+  assert.equal(await c().locator('.modal [data-act="emoji-pick"] ha-icon').count(), await c().locator('.modal [data-act="emoji-pick"]').count(), "picker shows icons");
+  await shot("4-mdi-icons");
+  await pg.evaluate(() => window.card._closeModal());
+  // a saved mdi: name reads back as the item's icon; emoji initials draw as an icon in the ring (HTML, since SVG can't hold one)
+  await pg.evaluate(() => { const c = window.card; c._todos["todo.skyfam_rewards_owed"][0].summary = "mdi:movie-open Pick the family movie";
+    c.setConfig({ ...c._config, hide_pictures: true, people: c._config.people.map((p) => p.name === "Mia" ? { ...p, initials: "🐶" } : p) }); c._view = "chores"; c._render(); });
+  await pg.waitForTimeout(200);
+  const owed = c().locator(".owed-row:has-text('Pick the family movie')");
+  assert.equal(await owed.locator('.ri ha-icon[icon="mdi:movie-open"]').count(), 1, "owed item icon from its mdi: name");
+  assert.ok(!(await owed.innerText()).includes("mdi:"), "the mdi: name isn't in the item's name");
+  assert.equal(await c().locator('.kid-head .ringw .ini ha-icon[icon="mdi:dog"]').count(), 1, "emoji initials as an icon");
+  await shot("5-mdi-chores");
+  await cfg({ icons: "emoji" }); await pg.waitForTimeout(200);
+  assert.equal(await top.locator("ha-icon.ei").count(), 0, "back to emoji");
+  assert.deepEqual(await toastIcons("Got 3 ⭐ and mdi:dog"), ["mdi:dog"], "emoji mode still shows mdi: names");
+  console.log("PASS mdi icons");
  } catch (e) { console.log("FAIL", e.message); process.exitCode = 1; }
  const errs = logs.filter(l => l.startsWith("PAGEERROR")); if (errs.length) { console.log(errs.join("\n")); process.exitCode = 1; }
  await b.close(); srv.close();});

@@ -3,7 +3,7 @@
  *   calendar.*  (events via REST), todo.* (subscribe), counter.* (stars), weather.*, person.*
  * One file, no build step.
  */
-const SKYFAM_VERSION = "0.14.0-beta.6";
+const SKYFAM_VERSION = "0.14.0-beta.7";
 
 const DAY_MS = 86400000;
 const pad = (n) => String(n).padStart(2, "0");
@@ -12,8 +12,6 @@ const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const EMOJI_RE = /^((?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier}|\uFE0F)*)\s*/u;
-const splitEmoji = (s) => { s = String(s || ""); const m = s.match(EMOJI_RE); return m ? [m[1], s.slice(m[0].length)] : ["", s]; };
 const CHORE_EMOJI = ["🛏️", "🪥", "👕", "🧺", "🍽️", "🥄", "🧸", "🧹", "🗑️", "🐶", "🌱", "📚", "🎒", "🚿", "🧼", "🎹", "🏀", "💧"];
 const REWARD_EMOJI = ["📱", "🎮", "🎬", "🍕", "🍦", "🍪", "🧁", "🎁", "💵", "🛝", "🏊", "🎨", "📖", "🌙", "🚲", "🧸"];
 const parseLocalDate = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
@@ -64,6 +62,27 @@ const NAV = [
   { id: "challenges", label: "Challenges", mdi: "mdi:trophy", emoji: "🏆" },
 ];
 const CHALLENGE_EMOJI = ["🛏️", "🌙", "🪥", "🥦", "📚", "🚽", "🧘", "🎹", "🏃", "🤫", "🙏", "💧"];
+// icons: mdi shows these as Material Design Icons, for browsers with no emoji font (e.g. HAOS kiosk). Unlisted emoji stay as they are.
+const ICON_RE = /mdi:[a-z0-9-]+|(?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier})*/gu;
+const emoKey = (e) => e.replace(/[\uFE0F\u{1F3FB}-\u{1F3FF}]/gu, "");
+const EMOJI_MDI = Object.fromEntries(Object.entries({
+  "⭐": "star", "🌟": "star-shooting", "✨": "creation", "🎁": "gift", "🏆": "trophy", "✏️": "pencil", "🎉": "party-popper", "🎊": "party-popper", "↩": "undo",
+  "🙌": "human-handsup", "🔗": "link", "📍": "map-marker", "🔁": "repeat", "📅": "calendar", "🗓️": "calendar-week", "🏠": "home", "🧭": "compass",
+  "📝": "note-edit", "📌": "pin", "🔒": "lock", "🙂": "emoticon-happy-outline", "👎": "thumb-down", "⚠️": "alert", "🌡️": "thermometer",
+  "☀️": "weather-sunny", "🌙": "weather-night", "🌓": "theme-light-dark", "🌇": "weather-sunset", "🌅": "weather-sunset-up", "☁️": "weather-cloudy",
+  "🌫️": "weather-fog", "🌨️": "weather-snowy-rainy", "🌩️": "weather-lightning", "⛈️": "weather-lightning-rainy", "⛅": "weather-partly-cloudy",
+  "🌧️": "weather-pouring", "🌦️": "weather-rainy", "❄️": "snowflake", "💨": "weather-windy",
+  "🛏️": "bed", "🪥": "toothbrush", "👕": "tshirt-crew", "🧺": "basket", "🍽️": "silverware-fork-knife", "🥄": "silverware-spoon", "🧸": "teddy-bear",
+  "🧹": "broom", "🗑️": "trash-can", "🐶": "dog", "🌱": "sprout", "📚": "bookshelf", "🎒": "bag-personal", "🚿": "shower-head", "🧼": "hand-wash",
+  "🎹": "piano", "🏀": "basketball", "💧": "water", "🥦": "carrot", "🚽": "toilet", "🧘": "yoga", "🏃": "run", "🤫": "volume-off", "🙏": "hands-pray",
+  "📱": "cellphone", "🎮": "gamepad-variant", "🎬": "movie-open", "🍕": "pizza", "🍦": "ice-cream", "🍪": "cookie", "🧁": "cupcake", "💵": "cash",
+  "🛝": "slide", "🏊": "swim", "🎨": "palette", "📖": "book-open-page-variant", "🚲": "bicycle",
+  "🦄": "unicorn", "🚀": "rocket-launch", "🦖": "google-downasaur", "🌈": "looks", "🍭": "candy", "🐱": "cat", "⚽": "soccer", "🎈": "balloon",
+  "🐠": "fish", "🦋": "butterfly", "🍩": "cookie", "🐼": "panda", "🏎️": "car-sports",
+}).map(([e, n]) => [emoKey(e), "mdi:" + n]));
+// A to-do item's leading emoji or mdi: name is its icon
+const EMOJI_RE = new RegExp(`^(${ICON_RE.source})\\s*`, "u");
+const splitEmoji = (s) => { s = String(s || ""); const m = s.match(EMOJI_RE); return m ? [m[1], s.slice(m[0].length)] : ["", s]; };
 // The sticker a day gets: picked from the date, so every screen shows the same one.
 const STICKERS = ["⭐", "🌟", "🦄", "🚀", "🐶", "🦖", "🌈", "🍭", "🐱", "⚽", "🎈", "🐠", "🦋", "🍩", "🐼", "🏎️"];
 const stickerFor = (date) => STICKERS[[...date].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 9973, 7) % STICKERS.length];
@@ -838,7 +857,35 @@ class SkyFamCard extends HTMLElement {
     root.addEventListener("pointerdown", () => (this._lastTouch = Date.now()), { passive: true });
     root.addEventListener("input", () => (this._lastTouch = Date.now())); // on-screen keyboards send no pointer events
     root.addEventListener("pointerdown", (e) => this._dragStart(e));
+    new MutationObserver((ms) => this._iconify(ms.flatMap((m) => [...m.addedNodes]))).observe(root, { childList: true, subtree: true });
   }
+
+  // Swaps mdi:names in the card's text for icons, and with icons: mdi known emoji too. The data keeps what was typed.
+  _iconify(nodes) {
+    if (!customElements.get("ha-icon")) return;
+    const mdi = this._config.icons === "mdi", texts = [];
+    for (const n of nodes) {
+      if (n.nodeType === 3) { texts.push(n); continue; }
+      const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+      while (w.nextNode()) texts.push(w.currentNode);
+    }
+    for (const t of texts) {
+      const p = t.parentNode, s = t.data;
+      if (!p || /^(STYLE|OPTION|TEXTAREA)$/.test(p.nodeName)) continue;
+      const out = []; let last = 0;
+      for (const m of s.matchAll(ICON_RE)) {
+        const ic = m[0].startsWith("mdi:") ? m[0] : mdi && EMOJI_MDI[emoKey(m[0])];
+        if (!ic) continue;
+        const h = document.createElement("ha-icon"); h.className = "ei"; h.setAttribute("icon", ic);
+        out.push(s.slice(last, m.index), h); last = m.index + m[0].length;
+      }
+      if (last) t.replaceWith(...out, s.slice(last));
+    }
+  }
+  // What an emoji picker puts in the box: the mdi: name with icons: mdi, so the box shows text instead of an empty square
+  _pick(e) { return (this._config.icons === "mdi" && EMOJI_MDI[emoKey(e)]) || e; }
+  // The icon box's value to save: an untouched box keeps the stored emoji (grabbed chores are matched by their exact text)
+  _unpick(v) { const o = (this._modal && this._modal.emoji) || ""; return v === this._pick(o) ? o : v; }
 
   // Edit mode: drag a chore by its grip to reorder it within its time-of-day group.
   _dragStart(e) {
@@ -1047,7 +1094,7 @@ class SkyFamCard extends HTMLElement {
     const pct = total ? done / total : 0;
     const r = 22, c = 2 * Math.PI * r;
     const pic = this._pic(p);
-    return `<span class="ringw"><svg class="ring" viewBox="0 0 54 54"><circle cx="27" cy="27" r="${r}" class="ring-bg"/><circle cx="27" cy="27" r="${r}" class="ring-fg" stroke="${p.color}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - pct)}"/>${pic ? "" : `<text x="27" y="32" text-anchor="middle">${esc(this._initials(p))}</text>`}</svg>${pic ? `<img src="${esc(pic)}" alt="">` : ""}</span>`;
+    return `<span class="ringw"><svg class="ring" viewBox="0 0 54 54"><circle cx="27" cy="27" r="${r}" class="ring-bg"/><circle cx="27" cy="27" r="${r}" class="ring-fg" stroke="${p.color}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - pct)}"/></svg>${pic ? `<img src="${esc(pic)}" alt="">` : `<span class="ini">${esc(this._initials(p))}</span>`}</span>`;
   }
 
   _initials(p) { return (p.initials || p.name[0] || "?").toUpperCase(); }
@@ -1340,8 +1387,8 @@ class SkyFamCard extends HTMLElement {
       }
     } else if (m.type === "reward-form") {
       inner = `<h2>${m.uid ? "Edit reward" : "New reward"}</h2>
-        <div class="row"><input class="in emoji" name="emoji" value="${esc(m.emoji || "")}" placeholder="🎁"><input class="in" name="name" value="${esc(m.name || "")}" placeholder="Reward name, like Pizza night"></div>
-        <div class="emojis">${REWARD_EMOJI.map((e) => `<button data-act="emoji-pick" data-e="${e}">${e}</button>`).join("")}</div>
+        <div class="row"><input class="in emoji${this._config.icons === "mdi" ? " mdi" : ""}" name="emoji" value="${esc(this._pick(m.emoji || ""))}" placeholder="${this._pick("🎁")}"><input class="in" name="name" value="${esc(m.name || "")}" placeholder="Reward name, like Pizza night"></div>
+        <div class="emojis">${REWARD_EMOJI.map((e) => `<button data-act="emoji-pick" data-e="${this._pick(e)}">${e}</button>`).join("")}</div>
         <div class="lbl">Costs</div>
         <div class="row"><button class="btn step" data-act="step" data-d="-1">−</button><input class="in cost" type="number" min="1" name="cost" value="${m.cost || 5}"><span class="star-lbl">⭐ stars</span><button class="btn step" data-act="step" data-d="1">＋</button></div>
         <div class="row end">${m.uid ? `<button class="btn danger" data-act="reward-del">Delete</button><span class="grow"></span>` : ""}<button class="btn" data-act="rewards-back">Cancel</button><button class="btn primary" data-act="reward-save">Save</button></div>`;
@@ -1349,8 +1396,8 @@ class SkyFamCard extends HTMLElement {
       const kids = this._choreOwners();
       const radio = (name, v, label, on) => `<label class="whochip" style="--c:var(--accent)"><input type="radio" name="${name}" value="${v}" ${on ? "checked" : ""}><span>${label}</span></label>`;
       inner = `<h2>${m.uid ? "Edit chore" : "New chore"}</h2>
-        <div class="row"><input class="in emoji" name="emoji" value="${esc(m.emoji || "")}" placeholder="🙂"><input class="in" name="name" value="${esc(m.name || "")}" placeholder="Chore name, like Feed the dog"></div>
-        <div class="emojis">${CHORE_EMOJI.map((e) => `<button data-act="emoji-pick" data-e="${e}">${e}</button>`).join("")}</div>
+        <div class="row"><input class="in emoji${this._config.icons === "mdi" ? " mdi" : ""}" name="emoji" value="${esc(this._pick(m.emoji || ""))}" placeholder="${this._pick("🙂")}"><input class="in" name="name" value="${esc(m.name || "")}" placeholder="Chore name, like Feed the dog"></div>
+        <div class="emojis">${CHORE_EMOJI.map((e) => `<button data-act="emoji-pick" data-e="${this._pick(e)}">${e}</button>`).join("")}</div>
         <div class="lbl">For</div>
         <div class="who">${kids.map((k) => `<label class="whochip" style="--c:${k.color}"><input type="checkbox" name="kid" value="${esc(k.name)}" ${m.kids.includes(k.name) ? "checked" : ""}><span>${esc(k.name)}</span></label>`).join("")}</div>
         <div class="lbl">When</div>
@@ -1376,8 +1423,8 @@ class SkyFamCard extends HTMLElement {
     } else if (m.type === "challenge-form") {
       const c = m.uid && this._challenges().find((x) => x.uid === m.uid);
       inner = `<h2>${m.uid ? "Edit challenge" : "New challenge"}</h2>
-        <div class="row"><input class="in emoji" name="emoji" value="${esc(m.emoji || "")}" placeholder="⭐"><input class="in" name="name" value="${esc(m.name || "")}" placeholder="What to do, like Sleep in your bed"></div>
-        <div class="emojis">${CHALLENGE_EMOJI.map((e) => `<button data-act="emoji-pick" data-e="${e}">${e}</button>`).join("")}</div>
+        <div class="row"><input class="in emoji${this._config.icons === "mdi" ? " mdi" : ""}" name="emoji" value="${esc(this._pick(m.emoji || ""))}" placeholder="${this._pick("⭐")}"><input class="in" name="name" value="${esc(m.name || "")}" placeholder="What to do, like Sleep in your bed"></div>
+        <div class="emojis">${CHALLENGE_EMOJI.map((e) => `<button data-act="emoji-pick" data-e="${this._pick(e)}">${e}</button>`).join("")}</div>
         <div class="lbl">For</div>
         <div class="who">${this._people.map((k) => `<label class="whochip" style="--c:${k.color}"><input type="radio" name="kid" value="${esc(k.name)}" ${m.kid === k.name ? "checked" : ""}><span>${esc(k.name)}</span></label>`).join("")}</div>
         <div class="lbl">Days to win <small>(one sticker a day; missed days don't count against them)</small></div>
@@ -1573,7 +1620,7 @@ class SkyFamCard extends HTMLElement {
       case "chore-save": {
         const mod = this.shadowRoot.querySelector(".modal");
         const val = (n) => { const x = mod.querySelector(`[name="${n}"]:checked`) || mod.querySelector(`[name="${n}"]`); return x ? x.value : ""; };
-        const f = { uid: this._modal.uid, person: this._modal.person, emoji: val("emoji"), name: val("name"), period: val("period") || "anytime",
+        const f = { uid: this._modal.uid, person: this._modal.person, emoji: this._unpick(val("emoji")), name: val("name"), period: val("period") || "anytime",
           stars: Number(val("stars")) || 0, date: val("date"), kind: val("kind"), n: val("n"), unit: val("unit"), start: val("start"), end: val("end"), until: val("until"), count: val("count"), days: [...mod.querySelectorAll('[name="day"]:checked')].map((x) => Number(x.value)), kids: [...mod.querySelectorAll('[name="kid"]:checked')].map((x) => x.value) };
         el.disabled = true;
         this._saveChore(f).then((ok) => { if (ok) { this._closeModal(); this._toast(!f.uid ? "Chore added ✓" : f.kids.includes(f.person) ? "Chore updated ✓" : `Chore moved to ${f.kids.join(" and ")} ✓`); } else el.disabled = false; }).catch(() => (el.disabled = false));
@@ -1603,7 +1650,7 @@ class SkyFamCard extends HTMLElement {
       case "ch-save": {
         const mod = this.shadowRoot.querySelector(".modal");
         const val = (n) => { const x = mod.querySelector(`[name="${n}"]:checked`) || mod.querySelector(`[name="${n}"]:not([type=radio])`); return x ? x.value : ""; };
-        const f = { uid: this._modal.uid, emoji: val("emoji"), name: val("name"), kid: val("kid"), goal: val("goal"), prize: val("prize") };
+        const f = { uid: this._modal.uid, emoji: this._unpick(val("emoji")), name: val("name"), kid: val("kid"), goal: val("goal"), prize: val("prize") };
         el.disabled = true;
         this._saveChallenge(f).then((ok) => { if (ok) { this._closeModal(); this._toast(f.uid ? "Challenge saved ✓" : "Challenge added ✓"); } else el.disabled = false; }).catch(() => (el.disabled = false));
         break;
@@ -1656,7 +1703,7 @@ class SkyFamCard extends HTMLElement {
       case "reward-save": {
         const mod = this.shadowRoot.querySelector(".modal");
         const q = (n) => mod.querySelector(`[name="${n}"]`).value;
-        const f = { uid: this._modal.uid, emoji: q("emoji"), name: q("name"), cost: q("cost") };
+        const f = { uid: this._modal.uid, emoji: this._unpick(q("emoji")), name: q("name"), cost: q("cost") };
         el.disabled = true;
         this._saveReward(f).then((ok) => { if (ok) { this._openModal({ type: "rewards", edit: true, live: true }); this._toast("Reward saved ✓"); } else el.disabled = false; }).catch(() => (el.disabled = false));
         break;
@@ -1782,7 +1829,7 @@ h4 { margin:14px 0 8px; font-size:15px; color:var(--mute); font-weight:800; }
 .km-head { display:flex; align-items:center; gap:12px; margin-bottom:6px; } .km-head b { font-size:18px; display:block; } .km-head span { color:var(--mute); font-weight:700; font-size:14px; }
 .ringw { position:relative; display:block; width:54px; height:54px; flex:none; } .ring { width:100%; height:100%; display:block; }
 .ringw img { position:absolute; left:18%; top:18%; width:64%; height:64%; border-radius:50%; object-fit:cover; } .ring-bg { fill:none; stroke:color-mix(in srgb, var(--ink) 8%, transparent); stroke-width:6; }
-.ring-fg { fill:none; stroke-width:6; stroke-linecap:round; transform:rotate(-90deg); transform-origin:center; transition:stroke-dashoffset .5s; } .ring text { font-weight:900; font-size:17px; fill:var(--ink); }
+.ring-fg { fill:none; stroke-width:6; stroke-linecap:round; transform:rotate(-90deg); transform-origin:center; transition:stroke-dashoffset .5s; } .ringw .ini { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-weight:900; font-size:17px; color:var(--ink); }
 .stars { color:#b88400; font-weight:900; }
 .chore-row { display:flex; align-items:center; gap:10px; width:100%; padding:9px 6px; font-weight:700; font-size:16px; border-radius:12px; }
 .chk { width:28px; height:28px; border-radius:50%; border:3px solid color-mix(in srgb, var(--c, var(--accent)) 60%, transparent); flex:none; display:grid; place-items:center; font-weight:900; color:#fff; }
@@ -1820,7 +1867,7 @@ h4 { margin:14px 0 8px; font-size:15px; color:var(--mute); font-weight:800; }
 .chores .side > * { flex:1 1 0; min-height:220px; overflow-y:auto; } /* equal halves of the column; a long list scrolls inside its card */
 .chores.editing .side > * { flex:none; overflow:visible; } /* full height while editing, so drag-to-reorder reaches every row */
 .kid-head { display:flex; align-items:center; gap:14px; } .kh-txt { flex:1; } .kh-txt b { font-size:24px; display:block; } .kh-txt span { color:var(--mute); font-weight:700; }
-.kid-head .ringw { width:68px; height:68px; }
+.kid-head .ringw { width:68px; height:68px; } .kid-head .ringw .ini { font-size:21px; }
 .bank { display:flex; flex-direction:column; align-items:center; background:var(--card); border-radius:18px; padding:8px 14px; font-size:22px; font-weight:900; color:#b88400; } .bank small { font-size:12px; color:var(--mute); }
 .chore { display:flex; align-items:center; gap:14px; width:100%; background:var(--card); border-radius:18px; padding:14px; margin-bottom:8px; font-size:19px; font-weight:800; transition:transform .1s; }
 .chore:active { transform:scale(.98); }
@@ -1889,6 +1936,7 @@ textarea.in { resize:vertical; font-weight:500; } .row.wrap { flex-wrap:wrap; }
 
 /* theme button */
 .themebtn { display:flex; align-items:center; gap:6px; background:var(--card); border-radius:999px; padding:8px 14px; font-weight:800; font-size:14px; color:var(--mute); box-shadow:0 1px 3px rgba(0,0,0,.05); }
+ha-icon.ei { --mdc-icon-size:1.15em; vertical-align:-.2em; } ha-icon.ei[icon="mdi:star"] { color:#f5b400; }
 .themebtn { font-size:18px; } .themebtn span { font-size:13px; }
 .hbtn { text-decoration:none; } .hbtn ha-icon { --mdc-icon-size:20px; }
 
@@ -1928,7 +1976,7 @@ textarea.in { resize:vertical; font-weight:500; } .row.wrap { flex-wrap:wrap; }
 .chore.dragging { opacity:.85; transform:scale(1.03); box-shadow:0 6px 18px rgba(0,0,0,.18); z-index:1; position:relative; }
 .addrow { width:100%; text-align:center; padding:14px; border-radius:18px; border:2px dashed color-mix(in srgb, var(--c) 55%, transparent); color:var(--mute); font-weight:800; font-size:16px; margin-top:4px; }
 .lbl { font-weight:800; color:var(--mute); font-size:13px; text-transform:uppercase; letter-spacing:.06em; margin-top:4px; }
-.in.emoji { width:72px; flex:none; text-align:center; font-size:24px; padding:8px; }
+.in.emoji { width:72px; flex:none; text-align:center; font-size:24px; padding:8px; } .in.emoji.mdi { width:200px; font-size:15px; text-align:left; }
 .emojis { display:flex; flex-wrap:wrap; gap:2px; } .emojis button { font-size:24px; padding:4px 6px; border-radius:10px; } .emojis button:hover { background:var(--line); }
 .in.cost { width:90px; text-align:center; font-size:20px; } .star-lbl { font-weight:800; color:#b88400; } .btn.step { font-size:22px; padding:8px 18px; }
 .rw-list { display:flex; flex-direction:column; gap:8px; }
@@ -1995,7 +2043,7 @@ const ED_LABELS = {
   title: "Title", weather_entity: "Weather", default_view: "Start on", theme: "Default theme",
   first_day: "Week starts on", idle_return_minutes: "Return to start view when idle",
   name: "Name", initials: "Initials", calendars: "Calendars", add_calendar: "New events go to",
-  person: "Person (photo and home / away dot)", picture: "Picture URL", hide_pictures: "Use initials instead of photos", chores: "Chore list", stars: "Star counter",
+  person: "Person (photo and home / away dot)", picture: "Picture URL", hide_pictures: "Use initials instead of photos", icons: "Icons", chores: "Chore list", stars: "Star counter",
   prefix_titles: "Title new events \"[Name] - Event\"", read_only: "Read only",
   entity: "To-do list", today: "Show on Today", today_list_items: "Items per list on Today", rewards_list: "Rewards list", rewards_owed_list: "Owed rewards list", challenges_list: "Challenges list", grabs_list: "Up for grabs list", demerits: "Demerits", parent_pin: "Parent PIN",
   planner_start_hour: "Day starts at (hour)", planner_end_hour: "Day ends at (hour)",
@@ -2020,6 +2068,7 @@ const ED_HELP = {
   planner_shared_name: "Defaults to the first shared calendar's name",
   height_offset: "Leave blank to size automatically",
   theme: "Each screen can still switch with the header button",
+  icons: "Material Design icons are for screens that show emoji as empty squares, like HAOS kiosk browsers. Chores, rewards and challenges can also use an mdi: name as their icon",
   tabs: "Drag to reorder. Untick a tab to hide it",
   header_buttons: "Your own shortcuts next to the theme button: a name, an icon (emoji or mdi:), and a link (e.g. ks://camera for Kiosk Satellite) or a tap action (e.g. a browser_mod popup). Show on: hide it on phones or show it only on phones",
   event_weather: "Uses the weather entity's hourly forecast, or the daily one when there's no hourly",
@@ -2035,7 +2084,10 @@ const ED_SCHEMA = {
       { name: "first_day", selector: edSelect([{ value: "0", label: "Sunday" }, { value: "1", label: "Monday" }]) },
       { name: "idle_return_minutes", selector: edNum(0, 240, "min") },
     ] },
-    { name: "hide_pictures", selector: { boolean: {} } },
+    { type: "grid", name: "", schema: [
+      { name: "hide_pictures", selector: { boolean: {} } },
+      { name: "icons", selector: edSelect([{ value: "emoji", label: "Emoji" }, { value: "mdi", label: "Material Design" }]) },
+    ] },
     { name: "tabs", selector: { select: { multiple: true, reorder: true, options: NAV.map((n) => ({ value: n.id, label: n.label })) } } },
     { type: "grid", name: "", schema: [
       { name: "today_past_events", selector: edSelect([{ value: "dim", label: "Greyed out" }, { value: "hide", label: "Hidden" }]) },
@@ -2091,7 +2143,7 @@ const ED_SCHEMA = {
   advanced: [{ name: "height_offset", selector: edNum(0, 400, "px") }],
 };
 
-const ED_ORDER = ["type", "title", "weather_entity", "default_view", "theme", "first_day", "idle_return_minutes", "hide_pictures", "tabs", "today_past_events", "event_weather", "header_buttons", "people", "shared", "lists",
+const ED_ORDER = ["type", "title", "weather_entity", "default_view", "theme", "first_day", "idle_return_minutes", "hide_pictures", "icons", "tabs", "today_past_events", "event_weather", "header_buttons", "people", "shared", "lists",
   "rewards_list", "rewards_owed_list", "challenges_list", "grabs_list", "rewards", "demerits", "parent_pin", "planner_start_hour", "planner_end_hour", "planner_hour_height", "planner_shared_name", "height_offset", "today_list_items"];
 const ED_ITEM_ORDER = ["name", "initials", "color", "calendars", "add_calendar", "person", "picture", "chores", "stars", "prefix_titles", "read_only", "entity", "today"];
 
@@ -2321,12 +2373,13 @@ class SkyFamCardEditor extends HTMLElement {
     const set = (val) => { Object.assign(this._config, val); };
 
     this._form(slot("general"), ED_SCHEMA.general,
-      () => (c = this._config, { title: c.title, weather_entity: c.weather_entity, default_view: c.default_view || "today", theme: c.theme || "light", first_day: String(c.first_day ?? 0), idle_return_minutes: c.idle_return_minutes ?? 3, hide_pictures: !!c.hide_pictures,
+      () => (c = this._config, { title: c.title, weather_entity: c.weather_entity, default_view: c.default_view || "today", theme: c.theme || "light", first_day: String(c.first_day ?? 0), idle_return_minutes: c.idle_return_minutes ?? 3, hide_pictures: !!c.hide_pictures, icons: c.icons || "emoji",
         tabs: c.tabs && c.tabs.length ? c.tabs : NAV.map((n) => n.id), today_past_events: c.today_past_events || "dim", event_weather: !!c.event_weather, header_buttons: c.header_buttons || [] }),
       (v) => {
         set({ ...v, first_day: Number(v.first_day) || 0 });
         if (this._config.default_view === "today") delete this._config.default_view;
         if (this._config.theme === "light") delete this._config.theme;
+        if (this._config.icons === "emoji") delete this._config.icons;
         if (!this._config.first_day) delete this._config.first_day;
         if (this._config.today_past_events === "dim") delete this._config.today_past_events;
         if (!(this._config.header_buttons || []).length) delete this._config.header_buttons;
