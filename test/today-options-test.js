@@ -67,9 +67,16 @@ const srv=http.createServer((q,r)=>{const p=path.join(root,decodeURIComponent(q.
   const emo = c().locator('.modal [name="emoji"]');
   assert.equal(await emo.inputValue(), "mdi:dog", "the emoji box shows the mdi: name");
   assert.equal(await pg.evaluate(() => window.card._unpick("mdi:dog")), "🐶", "an untouched box saves the stored emoji");
+  assert.equal(await c().locator(".modal ha-selector.ipick").evaluate((el) => el.value), "mdi:dog", "the search starts on the current icon");
   await c().locator('.modal [data-act="emoji-pick"]').first().click();
   assert.equal(await emo.inputValue(), "mdi:bed", "picking saves the mdi: name");
   assert.equal(await pg.evaluate(() => window.card._unpick("mdi:bed")), "mdi:bed");
+  // HA's icon search fills the box too
+  assert.deepEqual(await c().locator(".modal ha-selector.ipick").evaluate((el) => [el.selector, el.value]), [{ icon: {} }, "mdi:bed"], "icon search set up, showing the picked preset");
+  await c().locator(".modal ha-selector.ipick").evaluate((el) => el.dispatchEvent(new CustomEvent("value-changed", { detail: { value: "mdi:rabbit" }, bubbles: true, composed: true })));
+  assert.equal(await emo.inputValue(), "mdi:rabbit", "icon search fills the box");
+  await c().locator('.modal [data-act="emoji-pick"]').first().click();
+  assert.equal(await c().locator(".modal ha-selector.ipick").evaluate((el) => el.value), "mdi:bed", "a preset after a search updates the search");
   assert.equal(await c().locator('.modal [data-act="emoji-pick"] ha-icon').count(), await c().locator('.modal [data-act="emoji-pick"]').count(), "picker shows icons");
   await shot("4-mdi-icons");
   await pg.evaluate(() => window.card._closeModal());
@@ -85,6 +92,16 @@ const srv=http.createServer((q,r)=>{const p=path.join(root,decodeURIComponent(q.
   await cfg({ icons: "emoji" }); await pg.waitForTimeout(200);
   assert.equal(await top.locator("ha-icon.ei").count(), 0, "back to emoji");
   assert.deepEqual(await toastIcons("Got 3 ⭐ and mdi:dog"), ["mdi:dog"], "emoji mode still shows mdi: names");
+  // emoji mode: the search starts empty for an emoji, and a picked mdi: name gets the wide box
+  await pg.evaluate(() => window.card._openModal({ type: "chore-form", kids: [], period: "anytime", stars: 1, days: [], emoji: "🐶", name: "Feed", n: 1, unit: "d" }));
+  const ipick = c().locator(".modal ha-selector.ipick");
+  assert.equal(await ipick.evaluate((el) => el.value), "", "search empty for an emoji icon");
+  assert.equal(await emo.inputValue(), "🐶");
+  assert.ok(!(await emo.evaluate((el) => el.classList.contains("mdi"))), "narrow box for an emoji");
+  await ipick.evaluate((el) => el.dispatchEvent(new CustomEvent("value-changed", { detail: { value: "mdi:rabbit" } })));
+  assert.equal(await emo.inputValue(), "mdi:rabbit");
+  assert.ok(await emo.evaluate((el) => el.classList.contains("mdi")), "wide box for an mdi: name");
+  await pg.evaluate(() => window.card._closeModal());
   console.log("PASS mdi icons");
  } catch (e) { console.log("FAIL", e.message); process.exitCode = 1; }
  const errs = logs.filter(l => l.startsWith("PAGEERROR")); if (errs.length) { console.log(errs.join("\n")); process.exitCode = 1; }

@@ -180,6 +180,12 @@ const everyLabel = (c) => {
 };
 const dateLabel = (dates) => dates.map((d) => parseLocalDate(d).toLocaleDateString(LOCALE, { month: "short", day: "numeric" })).join(", ");
 
+// ha-form and ha-selector are lazy loaded by the frontend; asking a built-in card for its editor loads them
+const loadHaForm = async () => {
+  try { const c = await (await window.loadCardHelpers()).createCardElement({ type: "entities", entities: [] }); await c.constructor.getConfigElement(); }
+  catch (e) { /* not inside Home Assistant */ }
+};
+
 class SkyFamCard extends HTMLElement {
   constructor() {
     super();
@@ -1324,6 +1330,21 @@ class SkyFamCard extends HTMLElement {
   }
 
   /* ---------- modal ---------- */
+  // The icon box and name, the preset icons, and HA's own icon search (wired up at the end of _renderModal)
+  _iconRow(m, ph, presets, namePh) {
+    const v = this._pick(m.emoji || "");
+    return `<div class="row"><input class="in emoji${this._wideIcon(v) ? " mdi" : ""}" name="emoji" value="${esc(v)}" placeholder="${this._pick(ph)}"><input class="in" name="name" value="${esc(m.name || "")}" placeholder="${namePh}"></div>
+        <div class="emojis">${presets.map((e) => `<button data-act="emoji-pick" data-e="${this._pick(e)}">${e}</button>`).join("")}</div><ha-selector class="ipick"></ha-selector>`;
+  }
+  // an mdi: name needs a wider box than one emoji
+  _wideIcon(v) { return this._config.icons === "mdi" || v.startsWith("mdi:"); }
+  // Fills the icon box from a preset or the search, and keeps the search showing the same icon
+  _setIcon(v) {
+    const i = this.shadowRoot.querySelector('.modal [name="emoji"]'), p = this.shadowRoot.querySelector(".modal .ipick");
+    if (i) { i.value = v; i.classList.toggle("mdi", this._wideIcon(v)); }
+    if (p) p.value = v.startsWith("mdi:") ? v : "";
+  }
+
   _renderModal() {
     const host = this.shadowRoot.querySelector(".modal-host");
     const m = this._modal;
@@ -1387,8 +1408,7 @@ class SkyFamCard extends HTMLElement {
       }
     } else if (m.type === "reward-form") {
       inner = `<h2>${m.uid ? "Edit reward" : "New reward"}</h2>
-        <div class="row"><input class="in emoji${this._config.icons === "mdi" ? " mdi" : ""}" name="emoji" value="${esc(this._pick(m.emoji || ""))}" placeholder="${this._pick("🎁")}"><input class="in" name="name" value="${esc(m.name || "")}" placeholder="Reward name, like Pizza night"></div>
-        <div class="emojis">${REWARD_EMOJI.map((e) => `<button data-act="emoji-pick" data-e="${this._pick(e)}">${e}</button>`).join("")}</div>
+        ${this._iconRow(m, "🎁", REWARD_EMOJI, "Reward name, like Pizza night")}
         <div class="lbl">Costs</div>
         <div class="row"><button class="btn step" data-act="step" data-d="-1">−</button><input class="in cost" type="number" min="1" name="cost" value="${m.cost || 5}"><span class="star-lbl">⭐ stars</span><button class="btn step" data-act="step" data-d="1">＋</button></div>
         <div class="row end">${m.uid ? `<button class="btn danger" data-act="reward-del">Delete</button><span class="grow"></span>` : ""}<button class="btn" data-act="rewards-back">Cancel</button><button class="btn primary" data-act="reward-save">Save</button></div>`;
@@ -1396,8 +1416,7 @@ class SkyFamCard extends HTMLElement {
       const kids = this._choreOwners();
       const radio = (name, v, label, on) => `<label class="whochip" style="--c:var(--accent)"><input type="radio" name="${name}" value="${v}" ${on ? "checked" : ""}><span>${label}</span></label>`;
       inner = `<h2>${m.uid ? "Edit chore" : "New chore"}</h2>
-        <div class="row"><input class="in emoji${this._config.icons === "mdi" ? " mdi" : ""}" name="emoji" value="${esc(this._pick(m.emoji || ""))}" placeholder="${this._pick("🙂")}"><input class="in" name="name" value="${esc(m.name || "")}" placeholder="Chore name, like Feed the dog"></div>
-        <div class="emojis">${CHORE_EMOJI.map((e) => `<button data-act="emoji-pick" data-e="${this._pick(e)}">${e}</button>`).join("")}</div>
+        ${this._iconRow(m, "🙂", CHORE_EMOJI, "Chore name, like Feed the dog")}
         <div class="lbl">For</div>
         <div class="who">${kids.map((k) => `<label class="whochip" style="--c:${k.color}"><input type="checkbox" name="kid" value="${esc(k.name)}" ${m.kids.includes(k.name) ? "checked" : ""}><span>${esc(k.name)}</span></label>`).join("")}</div>
         <div class="lbl">When</div>
@@ -1423,8 +1442,7 @@ class SkyFamCard extends HTMLElement {
     } else if (m.type === "challenge-form") {
       const c = m.uid && this._challenges().find((x) => x.uid === m.uid);
       inner = `<h2>${m.uid ? "Edit challenge" : "New challenge"}</h2>
-        <div class="row"><input class="in emoji${this._config.icons === "mdi" ? " mdi" : ""}" name="emoji" value="${esc(this._pick(m.emoji || ""))}" placeholder="${this._pick("⭐")}"><input class="in" name="name" value="${esc(m.name || "")}" placeholder="What to do, like Sleep in your bed"></div>
-        <div class="emojis">${CHALLENGE_EMOJI.map((e) => `<button data-act="emoji-pick" data-e="${this._pick(e)}">${e}</button>`).join("")}</div>
+        ${this._iconRow(m, "⭐", CHALLENGE_EMOJI, "What to do, like Sleep in your bed")}
         <div class="lbl">For</div>
         <div class="who">${this._people.map((k) => `<label class="whochip" style="--c:${k.color}"><input type="radio" name="kid" value="${esc(k.name)}" ${m.kid === k.name ? "checked" : ""}><span>${esc(k.name)}</span></label>`).join("")}</div>
         <div class="lbl">Days to win <small>(one sticker a day; missed days don't count against them)</small></div>
@@ -1454,6 +1472,14 @@ class SkyFamCard extends HTMLElement {
       inner = `<h2>${esc(m.text)}</h2><div class="row end"><button class="btn" data-act="close">No</button><button class="btn primary" data-act="confirm-yes">Yes</button></div>`;
     }
     host.innerHTML = `<div class="scrim" data-act="close-scrim"><div class="modal" role="dialog">${inner}</div></div>`;
+    const ip = host.querySelector(".ipick");
+    if (ip) {
+      const v = this._pick(m.emoji || "");
+      Object.assign(ip, { hass: this._hass, selector: { icon: {} }, label: "Search all icons", required: false, value: v.startsWith("mdi:") ? v : "" });
+      // only mdi: names: icons from add-on sets (si:, hue:) wouldn't be read back as the item's icon
+      ip.addEventListener("value-changed", (e) => { const n = e.detail.value || ""; if (!n || n.startsWith("mdi:")) this._setIcon(n); });
+      if (!customElements.get("ha-selector")) loadHaForm();
+    }
   }
 
   _openModal(m) { m.sig = Math.random().toString(36); this._modal = m; this._renderModal(); }
@@ -1637,7 +1663,7 @@ class SkyFamCard extends HTMLElement {
         break;
       }
       case "date-today": { const i = this.shadowRoot.querySelector('.modal [name="date"]'); if (i) i.value = ymd(wallNow()); break; }
-      case "emoji-pick": { const i = this.shadowRoot.querySelector('.modal [name="emoji"]'); if (i) i.value = el.dataset.e; break; }
+      case "emoji-pick": this._setIcon(el.dataset.e); break;
       case "step": { const i = this.shadowRoot.querySelector(`.modal [name="${el.dataset.n || "cost"}"]`); if (i) i.value = Math.max(1, (Number(i.value) || 0) + Number(el.dataset.d)); break; }
       case "ch-sticker": el.disabled = true; this._addSticker(el.dataset.uid).catch(() => this._render()); break;
       case "ch-claim": el.disabled = true; this._claim(el.dataset.uid).catch(() => this._render()); break;
@@ -1977,7 +2003,7 @@ ha-icon.ei { --mdc-icon-size:1.15em; vertical-align:-.2em; } ha-icon.ei[icon="md
 .addrow { width:100%; text-align:center; padding:14px; border-radius:18px; border:2px dashed color-mix(in srgb, var(--c) 55%, transparent); color:var(--mute); font-weight:800; font-size:16px; margin-top:4px; }
 .lbl { font-weight:800; color:var(--mute); font-size:13px; text-transform:uppercase; letter-spacing:.06em; margin-top:4px; }
 .in.emoji { width:72px; flex:none; text-align:center; font-size:24px; padding:8px; } .in.emoji.mdi { width:200px; font-size:15px; text-align:left; }
-.emojis { display:flex; flex-wrap:wrap; gap:2px; } .emojis button { font-size:24px; padding:4px 6px; border-radius:10px; } .emojis button:hover { background:var(--line); }
+.emojis { display:flex; flex-wrap:wrap; gap:2px; } .emojis button { font-size:24px; padding:4px 6px; border-radius:10px; } .emojis button:hover { background:var(--line); } .ipick { display:block; margin-top:8px; }
 .in.cost { width:90px; text-align:center; font-size:20px; } .star-lbl { font-weight:800; color:#b88400; } .btn.step { font-size:22px; padding:8px 18px; }
 .rw-list { display:flex; flex-direction:column; gap:8px; }
 .rw-row { display:flex; align-items:center; gap:12px; padding:12px 14px; background:var(--bg); border-radius:16px; font-weight:800; font-size:17px; }
@@ -2127,7 +2153,7 @@ const ED_SCHEMA = {
     { name: "grabs_list", selector: edEnt("todo") },
     { name: "demerits", selector: { object: { multiple: true, label_field: "name", fields: {
       name: { label: "Name", selector: { text: {} } },
-      icon: { label: "Icon (emoji)", selector: { text: {} } },
+      icon: { label: "Icon (emoji or mdi:...)", selector: { text: {} } },
       stars: { label: "Stars to take away", selector: edNum(1, 100) },
     } } } },
     { name: "parent_pin", selector: { text: { type: "password" } } },
@@ -2299,16 +2325,7 @@ class SkyFamCardEditor extends HTMLElement {
 
   connectedCallback() {
     if (customElements.get("ha-form") && customElements.get("ha-entity-picker")) return;
-    // ha-form and the entity pickers are lazy loaded by the frontend; asking a built-in card for its editor loads them
-    (async () => {
-      try {
-        const helpers = await window.loadCardHelpers();
-        const c = await helpers.createCardElement({ type: "entities", entities: [] });
-        await c.constructor.getConfigElement();
-      } catch (e) { /* not inside Home Assistant */ }
-      this._sig = null;
-      this._render();
-    })();
+    loadHaForm().then(() => { this._sig = null; this._render(); });
   }
 
   _emit() {
