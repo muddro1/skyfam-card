@@ -152,7 +152,7 @@ rewards_owed_list: todo.skyfam_rewards_owed
 | `challenges_list` | none | A to-do list for the **Challenges** tab, one item per challenge. The item is the challenge ("🛏️ Sleep in your bed") and its description holds the rest: "Leo · goal 15 · prize 🧸 Lego set · stickers 2026-11-20 2026-11-21". The editor can create it for you. |
 | `grabs_list` | none | A to-do list of chores up for grabs, written like a chore chart. A grabbed chore is added to the kid's chart for today and ticked off in the pool; the nightly reset reopens it, so add this list to the reset (the editor's reset button does). The editor can create it for you. |
 | `hide_pictures` | `false` | Show initials instead of photos. |
-| `icons` | `emoji` | `mdi` shows the card's emoji as Material Design Icons, for browsers with no emoji font (they show empty squares), like HAOS kiosk. Picking a new icon for a chore, reward or challenge then saves its `mdi:` name. You can also type any `mdi:` name as an icon, like `mdi:dog`; it shows as an icon in either mode. |
+| `icons` | `emoji` | `mdi` shows the card's emoji as Material Design Icons, for browsers with no emoji font (they show empty squares), like HAOS kiosk. Picking a new icon for a chore, reward or challenge then saves its `mdi:` name. The forms also have a "Search all icons" box, or you can type any `mdi:` name as an icon, like `mdi:dog`. An `mdi:` icon shows in either mode. |
 | `rewards` | `[]` | Static rewards, as `name`, `cost`, `icon`. Only used when `rewards_list` is not set. |
 | `weather_entity` | none | Current temperature, today's high/low, and a forecast in each week column. |
 | `title` | none | Shown next to the clock on wide screens. |
