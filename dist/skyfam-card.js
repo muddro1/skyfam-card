@@ -3,7 +3,7 @@
  *   calendar.*  (events via REST), todo.* (subscribe), counter.* (stars), weather.*, person.*
  * One file, no build step.
  */
-const SKYFAM_VERSION = "0.14.0-beta.7";
+const SKYFAM_VERSION = "0.14.0-beta.8";
 
 const DAY_MS = 86400000;
 const pad = (n) => String(n).padStart(2, "0");
@@ -847,7 +847,7 @@ class SkyFamCard extends HTMLElement {
       <div class="app">
         <nav class="rail"></nav>
         <main class="main"><header class="top"></header><section class="body"></section></main>
-        <button class="fab" data-act="add-event" title="Add event">＋</button>
+        <button class="fab" data-act="add-event" title="Add event">+</button>
         <div class="modal-host"></div><div class="toast"></div><div class="confetti"></div>
       </div>`;
     const root = this.shadowRoot;
@@ -1224,7 +1224,7 @@ class SkyFamCard extends HTMLElement {
       const isPast = startOfDay(d) < startOfDay(now);
       return `<div class="wcol ${sameDay(d, now) ? "today" : ""} ${isPast ? "pastday" : ""}">${this._dayHead(d)}
         <div class="wlist">${list.map((ev) => this._evPill(ev, { past: !ev.allDay && ev.end < now })).join("")}</div>
-        <button class="wadd" data-act="add-event" data-date="${ymd(d)}">＋</button></div>`;
+        <button class="wadd" data-act="add-event" data-date="${ymd(d)}">+</button></div>`;
     }).join("");
     return this._navBar(label) + (events === null ? `<div class="empty">Loading…</div>` : `<div class="week">${cols}</div>`);
   }
@@ -1251,7 +1251,7 @@ class SkyFamCard extends HTMLElement {
     const kids = this._people.filter((p) => p.chores);
     if (!kids.length) return `<div class="empty">Add <code>chores: todo.xxx</code> to a person to show chores here.</div>`;
     const ed = this._editChores;
-    const bar = `<div class="chorebar"><button class="btn primary" data-act="chore-add">＋ Add chore</button>
+    const bar = `<div class="chorebar"><button class="btn primary" data-act="chore-add">+ Add chore</button>
       <button class="btn ${ed ? "on" : ""}" data-act="chore-edit">${ed ? "✓ Done editing" : "✏️ Edit chores"}</button>
       ${this._config.rewards_list ? `<button class="btn" data-act="rewards-edit">🎁 Edit rewards</button>` : ""}</div>`;
     const col = (p) => {
@@ -1270,7 +1270,7 @@ class SkyFamCard extends HTMLElement {
         <div class="kid-head">${this._ring(done, items.length, p)}<div class="kh-txt"><b>${esc(p.name)}</b><span>${done} of ${items.length} ${p.pool ? "taken" : "done"} today</span></div>
         ${stars ? `<button class="bank" data-act="rewards" data-p="${esc(p.name)}">⭐ ${esc(stars.state)}<small>Rewards</small></button>` : ""}</div>
         <div class="kid-body">${groups || `<div class="empty small">${all.length ? "No chores today 🎉" : "No chores yet"}</div>`}
-        ${ed || !groups ? `<button class="addrow" data-act="chore-add" data-p="${esc(p.name)}">＋ Add a chore ${p.pool ? "up for grabs" : `for ${esc(p.name)}`}</button>` : ""}</div></div>`;
+        ${ed || !groups ? `<button class="addrow" data-act="chore-add" data-p="${esc(p.name)}">+ Add a chore ${p.pool ? "up for grabs" : `for ${esc(p.name)}`}</button>` : ""}</div></div>`;
     };
     const pool = this._choreOwners().find((p) => p.pool);
     // the pool and the Owed list share one column, stacked
@@ -1308,7 +1308,7 @@ class SkyFamCard extends HTMLElement {
   }
 
   _view_challenges() {
-    const bar = `<div class="chorebar"><button class="btn primary" data-act="ch-add">＋ New challenge</button></div>`;
+    const bar = `<div class="chorebar"><button class="btn primary" data-act="ch-add">+ New challenge</button></div>`;
     if (!this._todos[this._config.challenges_list]) return bar + `<div class="empty">Loading…</div>`;
     const today = ymd(wallNow());
     const cards = this._challenges().map((c) => {
@@ -1370,7 +1370,7 @@ class SkyFamCard extends HTMLElement {
       const evs = this._onDay(this._visible(this._eventsFor(...this._range())), d);
       inner = `<h2>${d.toLocaleDateString(LOCALE, { weekday: "long", month: "long", day: "numeric" })}</h2>
         ${evs.map((ev) => this._evPill(ev)).join("") || `<div class="empty small">Nothing planned</div>`}
-        <button class="btn primary" data-act="add-event" data-date="${m.date}">＋ Add event</button>`;
+        <button class="btn primary" data-act="add-event" data-date="${m.date}">+ Add event</button>`;
     } else if (m.type === "add") {
       const e = m.edit;
       const who = this._whoChoices(e);
@@ -1397,7 +1397,7 @@ class SkyFamCard extends HTMLElement {
       if (m.edit) {
         inner = `<h2>Rewards</h2><p class="m-when">What stars can be traded in for. Tap one to change it.</p>
           <div class="rw-list">${rw.map((r) => `<button class="rw-row" data-act="reward-open" data-uid="${esc(r.uid)}"><span class="ri">${esc(r.icon)}</span><span class="rn">${esc(r.name)}</span><span class="rc">${r.cost} ⭐</span><span class="pen">✏️</span></button>`).join("") || `<div class="empty small">No rewards yet</div>`}</div>
-          <div class="row end"><button class="btn" data-act="close">Done</button><button class="btn primary" data-act="reward-new">＋ New reward</button></div>`;
+          <div class="row end"><button class="btn" data-act="close">Done</button><button class="btn primary" data-act="reward-new">+ New reward</button></div>`;
       } else {
         const waiting = (this._owed() || []).filter((o) => !o.done && p && o.person === p);
         inner = `<h2>${esc(p ? p.name + "'s rewards" : "Rewards")}</h2>${p ? `<p class="m-when">⭐ ${bal} stars saved</p>` : ""}
@@ -1410,7 +1410,7 @@ class SkyFamCard extends HTMLElement {
       inner = `<h2>${m.uid ? "Edit reward" : "New reward"}</h2>
         ${this._iconRow(m, "🎁", REWARD_EMOJI, "Reward name, like Pizza night")}
         <div class="lbl">Costs</div>
-        <div class="row"><button class="btn step" data-act="step" data-d="-1">−</button><input class="in cost" type="number" min="1" name="cost" value="${m.cost || 5}"><span class="star-lbl">⭐ stars</span><button class="btn step" data-act="step" data-d="1">＋</button></div>
+        <div class="row"><button class="btn step" data-act="step" data-d="-1">−</button><input class="in cost" type="number" min="1" name="cost" value="${m.cost || 5}"><span class="star-lbl">⭐ stars</span><button class="btn step" data-act="step" data-d="1">+</button></div>
         <div class="row end">${m.uid ? `<button class="btn danger" data-act="reward-del">Delete</button><span class="grow"></span>` : ""}<button class="btn" data-act="rewards-back">Cancel</button><button class="btn primary" data-act="reward-save">Save</button></div>`;
     } else if (m.type === "chore-form") {
       const kids = this._choreOwners();
@@ -1446,7 +1446,7 @@ class SkyFamCard extends HTMLElement {
         <div class="lbl">For</div>
         <div class="who">${this._people.map((k) => `<label class="whochip" style="--c:${k.color}"><input type="radio" name="kid" value="${esc(k.name)}" ${m.kid === k.name ? "checked" : ""}><span>${esc(k.name)}</span></label>`).join("")}</div>
         <div class="lbl">Days to win <small>(one sticker a day; missed days don't count against them)</small></div>
-        <div class="row"><button class="btn step" data-act="step" data-n="goal" data-d="-1">−</button><input class="in cost" type="number" min="1" max="100" name="goal" value="${m.goal || 15}"><span class="star-lbl">stickers</span><button class="btn step" data-act="step" data-n="goal" data-d="1">＋</button></div>
+        <div class="row"><button class="btn step" data-act="step" data-n="goal" data-d="-1">−</button><input class="in cost" type="number" min="1" max="100" name="goal" value="${m.goal || 15}"><span class="star-lbl">stickers</span><button class="btn step" data-act="step" data-n="goal" data-d="1">+</button></div>
         <div class="lbl">Prize</div>
         <input class="in" name="prize" value="${esc(m.prize || "")}" placeholder="Like 🧸 A new Lego set">
         ${c ? `<div class="lbl">Stickers so far</div><div class="row"><span class="star-lbl ch-count">${c.stickers.length} of ${c.goal}</span>${c.stickers.length ? `<button class="btn" data-act="ch-unsticker">− Take the last one off</button>` : ""}</div>` : ""}
@@ -1455,7 +1455,7 @@ class SkyFamCard extends HTMLElement {
       const p = this._people.find((x) => x.name === m.person);
       const st = p && this._hass.states[p.stars];
       inner = `<h2>Adjust ${esc(m.person)}'s stars</h2><p class="m-when">⭐ ${st ? esc(st.state) : "?"} stars now</p>
-        <div class="row"><button class="btn step" data-act="star-adj" data-d="-1">−1</button><button class="btn step" data-act="star-adj" data-d="1">＋1</button></div>
+        <div class="row"><button class="btn step" data-act="star-adj" data-d="-1">−1</button><button class="btn step" data-act="star-adj" data-d="1">+1</button></div>
         ${(this._config.demerits || []).length ? `<div class="lbl">Demerits</div><div class="row wrap">${this._config.demerits.map((d, i) => `<button class="btn" data-act="demerit" data-i="${i}">${esc(d.icon || "👎")} ${esc(d.name || "")} −${Math.abs(Number(d.stars) || 1)}</button>`).join("")}</div>` : ""}
         <div class="lbl">Set to</div>
         <div class="row"><input class="in cost" type="number" min="0" name="stars-to" data-keep="stars-to" placeholder="${st ? esc(st.state) : ""}"><span class="star-lbl">⭐ stars</span><button class="btn primary" data-act="star-set">Set</button></div>
@@ -1874,7 +1874,7 @@ h4 { margin:14px 0 8px; font-size:15px; color:var(--mute); font-weight:800; }
 .wlist { display:flex; flex-direction:column; gap:6px; flex:1; }
 .pill { display:block; width:100%; padding:7px 9px; border-radius:12px; background:color-mix(in srgb, var(--c) 22%, var(--card)); border-left:5px solid var(--c); font-size:14px; font-weight:700; line-height:1.25; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; }
 .pill.allday { background:var(--c); color:#fff; border-left:0; } .pill.past { opacity:.5; }
-.wadd { color:var(--mute); font-size:22px; text-align:center; border-radius:12px; padding:4px; } .wadd:hover { background:var(--line); }
+.wadd { color:var(--mute); font-size:26px; text-align:center; border-radius:12px; padding:4px; } .wadd:hover { background:var(--line); }
 
 /* month */
 .v-month { display:flex; flex-direction:column; padding-bottom:16px; }
@@ -1922,7 +1922,7 @@ h4 { margin:14px 0 8px; font-size:15px; color:var(--mute); font-weight:800; }
 .stacked h2 { font-size:19px; margin-bottom:8px; } .stacked .add { padding:9px 12px; font-size:15px; } .stacked .todo { padding:8px 4px; }
 
 /* modal, fab, toast */
-.fab { position:absolute; right:28px; bottom:28px; width:66px; height:66px; border-radius:50%; background:var(--accent); color:#fff; font-size:34px; font-weight:400; text-align:center; box-shadow:0 6px 18px rgba(0,0,0,.2); z-index:3; }
+.fab { position:absolute; right:28px; bottom:28px; width:66px; height:66px; border-radius:50%; background:var(--accent); color:#fff; font-size:44px; font-weight:400; text-align:center; box-shadow:0 6px 18px rgba(0,0,0,.2); z-index:3; }
 .scrim { position:absolute; inset:0; background:rgba(30,25,20,.35); display:grid; place-items:center; z-index:10; padding:16px; }
 .modal { position:relative; background:var(--card); border-radius:26px; padding:24px; width:min(520px, 100%); max-height:90%; overflow:auto; box-shadow:0 20px 60px rgba(0,0,0,.25); display:flex; flex-direction:column; gap:12px; }
 .modal h2 { margin:0; } .modal p { margin:0; font-weight:600; } .m-when { color:var(--mute); font-weight:800 !important; }
@@ -2375,7 +2375,7 @@ class SkyFamCardEditor extends HTMLElement {
         <span class="tools"><button data-move="${group}-${i}-up" ${i === 0 ? "disabled" : ""} title="Move up">▲</button><button data-move="${group}-${i}-down" ${i === total - 1 ? "disabled" : ""} title="Move down">▼</button><button class="del" data-del="${group}-${i}" title="Remove">✕</button></span>
       </summary><div class="ib" data-slot="${group}-${i}"></div></details>`;
     const items = (group, arr, addLabel) => arr.map((p, i) => itemRow(group, i, arr.length, this._itemLabel(group, p, i), group === "lists" ? null : p.color || ED_PALETTE[i % ED_PALETTE.length], this._badges(group, p))).join("")
-      + `<button class="add" data-add="${group}">＋ ${addLabel}</button>`;
+      + `<button class="add" data-add="${group}">+ ${addLabel}</button>`;
 
     this.shadowRoot.innerHTML = `<style>${SKYFAM_EDITOR_CSS}</style>
       ${section("general", "General", "Title, weather, start view, theme", `<div data-slot="general"></div>`)}
